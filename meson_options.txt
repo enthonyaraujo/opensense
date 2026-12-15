@@ -1,0 +1,2 @@
+option('package_driver', type: 'boolean', value: false,
+       description: 'Install the Linuwu-Sense DKMS payload for a native package')

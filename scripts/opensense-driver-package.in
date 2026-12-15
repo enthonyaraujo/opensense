@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Lifecycle of the driver shipped by the native OpenSense package.
+set -euo pipefail
+
+dkms_module="opensense-linuwu-sense"
+dkms_version="@VERSION@"
+driver="$dkms_module/$dkms_version"
+
+report() {
+    printf 'OpenSense driver: %s\n' "$*" >&2
+}
+
+supported_hardware() {
+    local vendor model family
+    read -r vendor 2>/dev/null </sys/class/dmi/id/sys_vendor || return 1
+    read -r model 2>/dev/null </sys/class/dmi/id/product_name || return 1
+    read -r family 2>/dev/null </sys/class/dmi/id/product_family || family=
+    [[ "${vendor,,}" == acer* ]] || return 1
+    case "${model,,} ${family,,}" in
+        *nitro*|*predator*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+sync_driver() {
+    local slot kernel status ready=0 failed=0
+    status="$(dkms status "$driver")" || return
+    if [[ -z "$status" ]]; then
+        # Register even when the next kernel/headers are installed in a later transaction.
+        dkms add "$driver" || return
+    fi
+
+    for slot in /lib/modules/*; do
+        [[ -f "$slot/build/Makefile" ]] || continue
+        kernel="${slot##*/}"
+        # Match the minimum required by the pinned driver's platform-profile API.
+        [[ "$kernel" =~ ^([0-9]+)\.([0-9]+) ]] || continue
+        if (( 10#${BASH_REMATCH[1]} < 6 ||
+              (10#${BASH_REMATCH[1]} == 6 && 10#${BASH_REMATCH[2]} < 14) )); then
+            continue
+        fi
+        ready=1
+        status="$(dkms status "$driver" -k "$kernel")" || { failed=1; continue; }
+        if [[ "$status" == *": installed"* ]]; then
+            continue
+        fi
+        if modinfo -k "$kernel" linuwu_sense >/dev/null 2>&1; then
+            report "Keeping the existing Linuwu-Sense module for $kernel."
+            continue
+        fi
+        if ! dkms install "$driver" -k "$kernel"; then
+            report "DKMS could not install the module for $kernel."
+            failed=1
+        fi
+    done
+    if (( ! ready )); then
+        report "No installed Linux 6.14+ kernel with matching headers was found."
+        return 1
+    fi
+    return "$failed"
+}
+
+activate_driver() {
+    supported_hardware || return 0
+    [[ ! -d /sys/module/linuwu_sense ]] || return 0
+    if ! modinfo linuwu_sense >/dev/null 2>&1; then
+        report "No Linuwu-Sense module is installed for $(uname -r)."
+        return 1
+    fi
+
+    local restore_stock=0
+    if [[ -d /sys/module/acer_wmi ]]; then
+        modprobe -r acer_wmi || { report "acer_wmi is busy; leaving it loaded."; return 1; }
+        restore_stock=1
+    fi
+    if ! modprobe linuwu_sense; then
+        if (( restore_stock )); then
+            modprobe acer_wmi || report "Could not restore acer_wmi."
+        fi
+        report "Module activation failed. Check the kernel log and Secure Boot signing."
+        return 1
+    fi
+}
+
+start_driver_service() {
+    # Image and chroot installs must not touch the host's running kernel.
+    [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null || return 0
+    if systemd-detect-virt --quiet --chroot || systemd-detect-virt --quiet --container; then
+        return 0
+    fi
+    systemctl daemon-reload
+    systemctl start opensense-linuwu-sense.service
+}
+
+remove_driver() {
+    local status
+    status="$(dkms status "$driver")" || return
+    if [[ -n "$status" ]]; then
+        dkms remove "$driver" --all
+    fi
+}
+
+if (( EUID != 0 )); then
+    report "Package driver maintenance requires root."
+    exit 1
+fi
+
+case "${1:-}" in
+    sync)     sync_driver ;;
+    activate) activate_driver ;;
+    start)    start_driver_service ;;
+    remove)   remove_driver ;;
+    *)
+        report "Expected sync, activate, start or remove."
+        exit 2
+        ;;
+esac

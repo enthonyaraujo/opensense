@@ -276,6 +276,11 @@ static gboolean valid_linuwu_source_dir(const char *dir) {
 }
 
 char *driver_find_source_dir(void) {
+#ifdef OPENSENSE_DKMS_SOURCE
+    if (valid_linuwu_source_dir(OPENSENSE_DKMS_SOURCE))
+        return g_strdup(OPENSENSE_DKMS_SOURCE);
+#endif
+
     const char *env = g_getenv("OPENSENSE_LINUWU_SRC");
     if (valid_linuwu_source_dir(env))
         return g_strdup(env);

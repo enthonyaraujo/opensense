@@ -8,6 +8,7 @@ set -euo pipefail
 MODNAME="linuwu_sense"
 PKGNAME="linuwu-sense"
 GROUPNAME="linuwu_sense"
+PACKAGE_DRIVER_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/opensense-driver-package"
 BLACKLIST_FILE="/etc/modprobe.d/blacklist-acer_wmi.conf"
 MODLOAD_FILE="/etc/modules-load.d/linuwu_sense.conf"
 SERVICE_FILE="/etc/systemd/system/linuwu_sense.service"
@@ -167,6 +168,13 @@ cmd_install_or_repair() {
 
     require_root
     validate_user "$target_user"
+    if [[ -x "$PACKAGE_DRIVER_HELPER" ]]; then
+        "$PACKAGE_DRIVER_HELPER" sync
+        "$PACKAGE_DRIVER_HELPER" activate
+        [[ -d /sys/module/linuwu_sense ]] || die "Linuwu-Sense is not available on this hardware or kernel."
+        configure_permissions "$target_user"
+        return
+    fi
     validate_source_dir "$src_dir"
     check_secure_boot "$target_user"
 
@@ -251,6 +259,7 @@ cmd_uninstall() {
     local target_user="$1"
     require_root
     validate_user "$target_user"
+    [[ ! -x "$PACKAGE_DRIVER_HELPER" ]] || die "The driver is managed by the OpenSense system package."
 
     systemctl disable --now linuwu_sense.service 2>/dev/null || true
     rm -f "$SERVICE_FILE" "$MODLOAD_FILE" "$BLACKLIST_FILE" "$TMPFILES_FILE" "$UDEV_FILE"

@@ -1,14 +1,17 @@
 Name:           opensense
 Version:        0.2.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Native GTK4 hardware monitor and control frontend for Acer laptops
 
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND GPL-3.0-only
 URL:            https://github.com/enthonyaraujo/opensense
+%global linuwu_commit 4483b6c38b9bb963ac9ada9ca476578e0c63cc08
 Source0:        %{name}-%{version}.tar.gz
+Source1:        https://github.com/0x7375646F/Linuwu-Sense/archive/%{linuwu_commit}.tar.gz
+ExclusiveArch:  x86_64
 
 BuildRequires:  gcc
-BuildRequires:  meson >= 0.60
+BuildRequires:  meson >= 0.61
 BuildRequires:  ninja-build
 BuildRequires:  pkgconfig(gtk4) >= 4.8
 BuildRequires:  pkgconfig(glib-2.0)
@@ -18,21 +21,23 @@ BuildRequires:  appstream
 
 Requires:       gtk4 >= 4.8
 Requires:       polkit
-Recommends:     dkms
-Recommends:     kernel-devel
+Requires:       dkms, gcc, make, kmod
+Recommends:     kernel-devel-matched
 
 %description
 OpenSense is a native C and GTK4 desktop application inspired by Acer NitroSense,
 providing hardware monitoring and control on Linux via the Linuwu-Sense kernel driver.
 
-This package installs only the userspace desktop application and its bounded Polkit
-helper. It does not silently build or install kernel modules during package installation.
+This package includes the Linuwu-Sense source and builds the module through
+DKMS during installation when matching kernel headers exist.
 
 %prep
-%autosetup
+%autosetup -a 1
+install -Dm644 Linuwu-Sense-%{linuwu_commit}/src/linuwu_sense.c drivers/Linuwu-Sense/src/linuwu_sense.c
+install -Dm644 Linuwu-Sense-%{linuwu_commit}/LICENSE drivers/Linuwu-Sense/LICENSE
 
 %build
-%meson
+%meson -Dpackage_driver=true
 %meson_build
 
 %install
@@ -43,11 +48,23 @@ helper. It does not silently build or install kernel modules during package inst
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.enthonyaraujo.opensense.desktop
 appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthonyaraujo.opensense.metainfo.xml
 
+%posttrans
+%{_libexecdir}/opensense-driver-package sync || :
+%{_libexecdir}/opensense-driver-package start || :
+
+%preun
+%{_libexecdir}/opensense-driver-package remove || :
+
 %files
 %license LICENSE
 %doc README.md
 %{_bindir}/opensense
 %{_libexecdir}/opensense-helper
+%{_libexecdir}/opensense-driver-package
+%{_prefix}/src/opensense-linuwu-sense-%{version}
+%{_prefix}/lib/modprobe.d/opensense-linuwu-sense.conf
+%{_prefix}/lib/systemd/system/opensense-linuwu-sense.service
+%{_prefix}/lib/systemd/system/multi-user.target.wants/opensense-linuwu-sense.service
 %{_datadir}/applications/io.github.enthonyaraujo.opensense.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.enthonyaraujo.opensense.svg
 %{_datadir}/metainfo/io.github.enthonyaraujo.opensense.metainfo.xml
@@ -55,6 +72,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %{_prefix}/lib/systemd/user/opensense-power.service
 
 %changelog
+* Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-2
+- Install the Linuwu-Sense DKMS module with OpenSense.
+
 * Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-1
 - Complete Linuwu-Sense integration, async worker threads, wake-safe NVIDIA detection,
   modern and legacy platform-profile support, RGB controls, and Polkit helper.

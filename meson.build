@@ -2,6 +2,7 @@ project(
   'opensense',
   'c',
   version: '0.2.0',
+  meson_version: '>=0.61',
   license: 'GPL-3.0-or-later',
   default_options: ['c_std=c17', 'warning_level=3'],
 )
@@ -18,11 +19,16 @@ bindir = prefix / get_option('bindir')
 libexecdir = prefix / get_option('libexecdir')
 datadir = prefix / get_option('datadir')
 helper_install_path = libexecdir / 'opensense-helper'
+dkms_source_dir = '/usr/src/opensense-linuwu-sense-' + meson.project_version()
 
 c_args = [
   '-DOPENSENSE_LIBEXECDIR="@0@"'.format(libexecdir),
   '-DOPENSENSE_DATADIR="@0@"'.format(datadir / 'opensense'),
 ]
+
+if get_option('package_driver')
+  c_args += '-DOPENSENSE_DKMS_SOURCE="@0@"'.format(dkms_source_dir)
+endif
 
 backend = static_library(
   'sense',
@@ -85,3 +91,48 @@ install_data(
   'data/io.github.enthonyaraujo.opensense.metainfo.xml',
   install_dir: get_option('datadir') / 'metainfo',
 )
+
+if get_option('package_driver')
+  driver_conf = configuration_data()
+  driver_conf.set('VERSION', meson.project_version())
+  driver_conf.set('DRIVER_PACKAGE_HELPER', libexecdir / 'opensense-driver-package')
+
+  configure_file(
+    input: 'packaging/dkms/dkms.conf.in',
+    output: 'dkms.conf',
+    configuration: driver_conf,
+    install_dir: dkms_source_dir,
+  )
+  install_data(
+    'packaging/dkms/Makefile',
+    'drivers/Linuwu-Sense/LICENSE',
+    install_dir: dkms_source_dir,
+  )
+  install_data(
+    'drivers/Linuwu-Sense/src/linuwu_sense.c',
+    install_dir: dkms_source_dir / 'src',
+  )
+  configure_file(
+    input: 'scripts/opensense-driver-package.in',
+    output: 'opensense-driver-package',
+    configuration: driver_conf,
+    install_dir: libexecdir,
+    install_mode: 'rwxr-xr-x',
+  )
+  system_unit_dir = prefix / 'lib/systemd/system'
+  configure_file(
+    input: 'packaging/dkms/opensense-linuwu-sense.service.in',
+    output: 'opensense-linuwu-sense.service',
+    configuration: driver_conf,
+    install_dir: system_unit_dir,
+  )
+  install_symlink(
+    'opensense-linuwu-sense.service',
+    pointing_to: '../opensense-linuwu-sense.service',
+    install_dir: system_unit_dir / 'multi-user.target.wants',
+  )
+  install_data(
+    'packaging/dkms/opensense-linuwu-sense.conf',
+    install_dir: prefix / 'lib/modprobe.d',
+  )
+endif

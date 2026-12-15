@@ -74,9 +74,15 @@ Install the userspace application, desktop entry, icon, AppStream metadata, and 
 sudo meson install -C build
 ```
 
-> **Note:** Installing the OpenSense application package (`.rpm`, `.deb`, `PKGBUILD`, or `meson install`) installs **only** the userspace GUI and its Polkit helper. It never silently compiles or loads a kernel module.
+A plain Meson install sets up the desktop app and its Polkit helper for local development. The native distribution packages use `-Dpackage_driver=true` and include the driver setup described below.
 
-## Setting Up Linuwu-Sense
+## Installing OpenSense with Linuwu-Sense
+
+Install the native package with your package manager (`apt install ./opensense_*.deb`, `dnf install ./opensense-*.rpm`, or `pacman -U ./opensense-*.pkg.tar.zst`). The package includes the pinned Linuwu-Sense source, registers it with DKMS, and builds the module for installed kernels with matching headers. Arch uses its native DKMS transaction hooks. OpenSense activates the driver automatically on supported Acer Nitro and Predator laptops after installation and at boot. If the replacement cannot load, the stock `acer_wmi` module is restored.
+
+The packaged driver requires **x86-64 and Linux 6.14 or later**. The Ubuntu 24.04 package pulls in the HWE kernel and matching headers when the standard kernel is too old. Custom kernel flavors need their matching headers. If a compatible kernel was installed in the same transaction, boot it to use the new module. With Secure Boot, the system's DKMS signing key must be trusted by the firmware. OpenSense runs as a regular user and uses Polkit for hardware writes that require authorization.
+
+### Manual setup from a source checkout
 
 1. Launch `opensense` as a regular user (never with `sudo`).
 2. Open **Settings → Driver & System**.
@@ -86,13 +92,15 @@ sudo meson install -C build
 
 ### Secure Boot
 
-OpenSense never disables Secure Boot. If Secure Boot is enabled, generate and enroll a MOK keypair under `~/module-signing/MOK.{priv,der}` following `drivers/Linuwu-Sense/module_signing_readme` before installing the driver.
+OpenSense never disables Secure Boot. Native packages use the distribution’s DKMS signing configuration. For manual setup with the assisted installer, follow `drivers/Linuwu-Sense/module_signing_readme` to generate and enroll the required MOK key.
 
 ## Packaging
 
 - **Fedora RPM**: `packaging/rpm/opensense.spec`
 - **Debian / Ubuntu**: `packaging/deb/debian/`
 - **Arch Linux**: `packaging/arch/PKGBUILD`
+
+Debian package builds use the initialized Linuwu-Sense submodule. Fedora and Arch recipes fetch the same pinned revision as a build source, since GitHub's OpenSense tarball does not contain submodules. Installing the resulting binary packages does not fetch driver source.
 
 ## Testing & Verification
 

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    /usr/libexec/opensense-driver-package sync || :
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || :
+        deb-systemd-invoke start opensense-linuwu-sense.service || :
+    fi
+fi
+
+#DEBHELPER#
