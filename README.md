@@ -1,6 +1,6 @@
 # OpenSense
 
-Native C and GTK4 desktop frontend for [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense), inspired by the classic Acer NitroSense. Unofficial and not affiliated with Acer.
+FOTO
 
 ## Features
 
