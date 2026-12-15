@@ -1243,15 +1243,16 @@ static GtkWidget *build_power_panel(App *a) {
     gtk_widget_set_size_request(a->power_panel_w, 240, -1);
     GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(a->power_panel_w));
 
-    GtkWidget *tabs = os_box(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_box_set_homogeneous(GTK_BOX(tabs), TRUE);
+    GtkWidget *tabs = gtk_grid_new();
+    gtk_grid_set_column_homogeneous(GTK_GRID(tabs), TRUE);
     gtk_widget_add_css_class(tabs, "trap-bar");
     const char *tab_names[] = {"AC", "Battery"};
     for (int i = 0; i < 2; i++) {
         a->power_tab[i] = os_trap_tab_new(tab_names[i]);
         gtk_widget_set_hexpand(a->power_tab[i], TRUE);
+        gtk_widget_set_halign(a->power_tab[i], GTK_ALIGN_FILL);
         g_signal_connect(a->power_tab[i], "clicked", G_CALLBACK(on_power_tab_clicked), a);
-        os_add(tabs, a->power_tab[i]);
+        gtk_grid_attach(GTK_GRID(tabs), a->power_tab[i], i, 0, 1, 1);
     }
     os_add(content, tabs);
 

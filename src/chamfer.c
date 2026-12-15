@@ -4,7 +4,7 @@
 
 #define CHAMFER_PX 18.0
 #define TAB_SLANT_PX 18.0
-#define TRAP_SLANT_PX 10.0
+#define TRAP_SLANT_PX 16.0
 
 static GdkTexture *texture_from_surface(cairo_surface_t *surf) {
     int w = cairo_image_surface_get_width(surf);
@@ -303,7 +303,7 @@ static void ensure_trap_texture(OsTrapTab *self, int w, int h, int scale, GtkSta
 
     double dw = (double)w;
     double dh = (double)h;
-    double slant = MIN(TRAP_SLANT_PX, dw * 0.16);
+    double slant = MIN(TRAP_SLANT_PX, dw * 0.2);
     gboolean checked = (relevant & GTK_STATE_FLAG_CHECKED) != 0;
     gboolean hover = (relevant & GTK_STATE_FLAG_PRELIGHT) != 0;
     gboolean focused = (relevant & GTK_STATE_FLAG_FOCUS_VISIBLE) != 0;
