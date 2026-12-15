@@ -33,7 +33,7 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="0.1.0" date="2026-12-15">
+    <release version="0.2.0" date="2026-12-15">
       <description>
         <p>Complete Linuwu-Sense integration, async hardware operations, wake-safe NVIDIA auto-detection, modern platform-profile support, RGB controls, and assisted DKMS driver diagnostics.</p>
       </description>

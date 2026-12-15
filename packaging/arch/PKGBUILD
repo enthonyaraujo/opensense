@@ -1,6 +1,6 @@
 # Maintainer: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
 pkgname=opensense
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=2
 pkgdesc="Native GTK4 hardware monitor and control frontend for Acer laptops (Linuwu-Sense)"
 arch=('x86_64')
