@@ -15,12 +15,15 @@
 #include "style.h"
 
 #define HISTORY 120
+#define WINDOW_WIDTH 1100
+#define WINDOW_HEIGHT 740
 #define NARROW_BREAKPOINT 700
 #define COMPACT_BREAKPOINT 520
-#define WINDOW_MIN_WIDTH 360
-#define DASHBOARD_MAX_WIDTH 1440
-#define CHART_MIN_HEIGHT 150
-#define CHART_MAX_HEIGHT 220
+#define DASHBOARD_MARGIN 22
+#define PANEL_SPACING 12
+#define CONTROL_TRACKS 7
+#define MONITOR_TRACKS 6
+#define CHART_HEIGHT 170
 #define MAX_PROFILE_BTNS 8
 
 typedef struct App App;
@@ -1079,44 +1082,37 @@ static gboolean on_window_key_pressed(GtkEventControllerKey *ctrl, guint keyval,
     return FALSE;
 }
 
-static void apply_responsive_layout(App *a, int width) {
+static void fit_window_layout(App *a, int width) {
     if (width <= 0 || width == a->last_win_width)
         return;
     a->last_win_width = width;
     settings_drawer_set_width(a->drawer, width);
 
-    int outer_margin = width < COMPACT_BREAKPOINT ? 12 : 22;
-    int margin = MAX(outer_margin, (width - DASHBOARD_MAX_WIDTH + 1) / 2);
-    int dashboard_width = width - 2 * margin;
+    /* GTK can fit the fixed window to a smaller monitor's work area. */
+    gboolean compact = width < COMPACT_BREAKPOINT;
+    int margin = compact ? 12 : DASHBOARD_MARGIN;
     gtk_widget_set_margin_start(a->main_box, margin);
     gtk_widget_set_margin_end(a->main_box, margin);
-    gtk_widget_set_visible(a->settings_btn_label, width >= COMPACT_BREAKPOINT);
+    gtk_widget_set_visible(a->settings_btn_label, !compact);
     gtk_orientable_set_orientation(GTK_ORIENTABLE(a->relog_banner),
-                                   width < COMPACT_BREAKPOINT ? GTK_ORIENTATION_VERTICAL
-                                                              : GTK_ORIENTATION_HORIZONTAL);
+                                   compact ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
 
     gboolean narrow = width < NARROW_BREAKPOINT;
-    /* Size the plots for the capped dashboard, independent of spare window height. */
-    int chart_height = CLAMP(CHART_MIN_HEIGHT + (dashboard_width - 1100) / 8,
-                             CHART_MIN_HEIGHT, CHART_MAX_HEIGHT);
-    for (int i = 0; i < 2; i++)
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), chart_height);
     if (narrow != a->is_narrow) {
         a->is_narrow = narrow;
         GtkLayoutManager *layout = gtk_widget_get_layout_manager(a->dashboard);
         GtkGridLayoutChild *monitor = GTK_GRID_LAYOUT_CHILD(
             gtk_layout_manager_get_layout_child(layout, a->monitor_panel_w));
-        gtk_grid_layout_child_set_column(monitor, narrow ? 0 : 7);
+        gtk_grid_layout_child_set_column(monitor, narrow ? 0 : CONTROL_TRACKS);
         gtk_grid_layout_child_set_row(monitor, narrow ? 1 : 0);
-        gtk_grid_layout_child_set_column_span(monitor, narrow ? 7 : 6);
-        gtk_widget_set_margin_start(a->monitor_panel_w, narrow ? 0 : 12);
+        gtk_grid_layout_child_set_column_span(monitor, narrow ? CONTROL_TRACKS : MONITOR_TRACKS);
     }
 }
 
 static gboolean update_layout_from_allocation(gpointer data) {
     App *a = data;
     a->layout_idle = 0;
-    apply_responsive_layout(a, gtk_widget_get_width(a->overlay));
+    fit_window_layout(a, gtk_widget_get_width(a->overlay));
     return G_SOURCE_REMOVE;
 }
 
@@ -1154,6 +1150,8 @@ static void on_toplevel_state_notify(GObject *obj, GParamSpec *pspec, gpointer d
     (void)pspec;
     App *a = data;
     GdkToplevelState st = gdk_toplevel_get_state(GDK_TOPLEVEL(obj));
+    if ((st & GDK_TOPLEVEL_STATE_MAXIMIZED) && a->window)
+        gtk_window_unmaximize(GTK_WINDOW(a->window));
     gboolean inactive = (st & (GDK_TOPLEVEL_STATE_MINIMIZED | GDK_TOPLEVEL_STATE_SUSPENDED)) != 0;
     gboolean was_inactive = a->window_inactive;
     a->window_inactive = inactive;
@@ -1251,7 +1249,6 @@ static GtkWidget *build_fan_panel(App *a) {
 
     GtkWidget *gauges = os_box(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_set_homogeneous(GTK_BOX(gauges), TRUE);
-    gtk_widget_set_vexpand(gauges, TRUE);
     for (int i = 0; i < 2; i++) {
         a->fan_state[i] = (FanSlot){.app = a, .index = i};
 
@@ -1263,7 +1260,7 @@ static GtkWidget *build_fan_panel(App *a) {
         os_add(col, title);
 
         a->gauge[i] = os_fan_gauge_new(i ? "GPU fan speed" : "CPU fan speed");
-        gtk_widget_set_vexpand(a->gauge[i], TRUE);
+        gtk_widget_set_halign(a->gauge[i], GTK_ALIGN_CENTER);
         os_add(col, a->gauge[i]);
 
         /* Custom slider row (hidden unless Custom mode is active) */
@@ -1357,8 +1354,6 @@ static GtkWidget *build_monitor_panel(App *a) {
 
     GtkWidget *cards = os_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_box_set_homogeneous(GTK_BOX(cards), TRUE);
-    gtk_widget_set_vexpand(cards, TRUE);
-    gtk_widget_set_valign(cards, GTK_ALIGN_CENTER);
     for (int i = 0; i < 2; i++) {
         a->chart_data[i] = (ChartData){.app = a, .index = i};
 
@@ -1388,7 +1383,7 @@ static GtkWidget *build_monitor_panel(App *a) {
         gtk_widget_add_css_class(a->chart[i], "plot");
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(a->chart[i]), chart_draw, &a->chart_data[i], NULL);
         gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(a->chart[i]), 164);
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), CHART_MIN_HEIGHT);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), CHART_HEIGHT);
         const char *description = i ? "GPU temperature and load history" : "CPU temperature and load history";
         gtk_accessible_update_property(GTK_ACCESSIBLE(a->chart[i]),
                                        GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
@@ -1460,13 +1455,9 @@ static void activate(GtkApplication *application, gpointer data) {
 
     a->window = gtk_application_window_new(application);
     gtk_window_set_title(GTK_WINDOW(a->window), "OpenSense");
-    int def_w = 1100, def_h = 710;
-    const char *ew = g_getenv("OPENSENSE_WIN_W");
-    const char *eh = g_getenv("OPENSENSE_WIN_H");
-    if (ew && atoi(ew) >= WINDOW_MIN_WIDTH) def_w = atoi(ew);
-    if (eh && atoi(eh) >= 480) def_h = atoi(eh);
-    gtk_window_set_default_size(GTK_WINDOW(a->window), def_w, def_h);
-    gtk_widget_set_size_request(a->window, WINDOW_MIN_WIDTH, -1);
+    gtk_window_set_default_size(GTK_WINDOW(a->window), WINDOW_WIDTH, WINDOW_HEIGHT);
+    gtk_window_set_resizable(GTK_WINDOW(a->window), FALSE);
+    gtk_window_unmaximize(GTK_WINDOW(a->window));
     gtk_widget_add_css_class(a->window, "sense");
     g_signal_connect(a->window, "close-request", G_CALLBACK(close_window), a);
     g_signal_connect(a->window, "realize", G_CALLBACK(on_window_realize), a);
@@ -1480,26 +1471,28 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_window_set_child(GTK_WINDOW(a->window), a->overlay);
 
     GtkWidget *scroll = gtk_scrolled_window_new();
-    /* Let the window cross the stacking breakpoint in a single resize. */
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     gtk_overlay_set_child(GTK_OVERLAY(a->overlay), scroll);
 
-    /* Observe the allocated viewport, including compositor-driven maximize and restore. */
+    /* Reflow if the compositor places the window on a smaller work area. */
     GtkWidget *allocation_observer = gtk_drawing_area_new();
     gtk_widget_set_can_target(allocation_observer, FALSE);
     gtk_overlay_add_overlay(GTK_OVERLAY(a->overlay), allocation_observer);
     g_signal_connect(allocation_observer, "resize", G_CALLBACK(on_overlay_resize), a);
 
-    a->main_box = os_box(GTK_ORIENTATION_VERTICAL, 12);
+    a->main_box = os_box(GTK_ORIENTATION_VERTICAL, PANEL_SPACING);
     gtk_widget_set_margin_top(a->main_box, 16);
     gtk_widget_set_margin_bottom(a->main_box, 16);
-    gtk_widget_set_valign(a->main_box, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_start(a->main_box, DASHBOARD_MARGIN);
+    gtk_widget_set_margin_end(a->main_box, DASHBOARD_MARGIN);
+    gtk_widget_set_valign(a->main_box, GTK_ALIGN_START);
     GtkWidget *viewport = gtk_viewport_new(NULL, NULL);
     gtk_scrollable_set_vscroll_policy(GTK_SCROLLABLE(viewport), GTK_SCROLL_NATURAL);
     gtk_viewport_set_child(GTK_VIEWPORT(viewport), a->main_box);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), viewport);
 
     GtkWidget *header = gtk_header_bar_new();
+    gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(header), ":minimize,close");
     gtk_widget_add_css_class(header, "sense-header");
     GtkWidget *identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(identity, "identity");
@@ -1555,17 +1548,18 @@ static void activate(GtkApplication *application, gpointer data) {
 
     a->dashboard = gtk_grid_new();
     gtk_grid_set_column_homogeneous(GTK_GRID(a->dashboard), TRUE);
-    gtk_grid_set_row_spacing(GTK_GRID(a->dashboard), 12);
+    gtk_grid_set_row_spacing(GTK_GRID(a->dashboard), PANEL_SPACING);
+    gtk_grid_set_column_spacing(GTK_GRID(a->dashboard), PANEL_SPACING);
+    gtk_widget_set_hexpand(a->dashboard, TRUE);
 
-    GtkWidget *controls = os_box(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_hexpand(controls, TRUE);
-    GtkWidget *fan_panel = build_fan_panel(a);
-    gtk_widget_set_vexpand(fan_panel, TRUE);
-    os_add(controls, fan_panel);
+    GtkWidget *controls = os_box(GTK_ORIENTATION_VERTICAL, PANEL_SPACING);
+    gtk_widget_set_valign(controls, GTK_ALIGN_START);
+    os_add(controls, build_fan_panel(a));
     os_add(controls, build_power_panel(a));
-    gtk_grid_attach(GTK_GRID(a->dashboard), controls, 0, 0, 7, 1);
-    gtk_grid_attach(GTK_GRID(a->dashboard), build_monitor_panel(a), 7, 0, 6, 1);
-    gtk_widget_set_margin_start(a->monitor_panel_w, 12);
+    GtkWidget *monitor = build_monitor_panel(a);
+    gtk_widget_set_valign(monitor, GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(a->dashboard), controls, 0, 0, CONTROL_TRACKS, 1);
+    gtk_grid_attach(GTK_GRID(a->dashboard), monitor, CONTROL_TRACKS, 0, MONITOR_TRACKS, 1);
     os_add(a->main_box, a->dashboard);
 
     /* Overlay Scrim + Settings Lateral Drawer (<= 440px) */
@@ -1611,7 +1605,7 @@ static void activate(GtkApplication *application, gpointer data) {
     a->sliders_initialized = FALSE;
 
     setup_sleep_monitor(a);
-    apply_responsive_layout(a, def_w);
+    fit_window_layout(a, WINDOW_WIDTH);
     if (g_getenv("OPENSENSE_CAPTURE_MAIN") || g_getenv("OPENSENSE_CAPTURE_SETTINGS"))
         a->capture_paintable = gtk_widget_paintable_new(a->window);
 
