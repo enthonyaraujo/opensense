@@ -1,3 +1,4 @@
+#include "palette.h"
 #include "fangauge.h"
 #include "render.h"
 #include <math.h>
@@ -47,24 +48,24 @@ static GdkTexture *draw_casing(int scale) {
     cairo_t *cr = texture_context(GAUGE_SIZE, scale, &surface);
 
     cairo_pattern_t *rim = cairo_pattern_create_linear(0, -71, 0, 71);
-    cairo_pattern_add_color_stop_rgb(rim, 0, 0.195, 0.218, 0.262);
-    cairo_pattern_add_color_stop_rgb(rim, 0.43, 0.101, 0.115, 0.147);
-    cairo_pattern_add_color_stop_rgb(rim, 1, 0.074, 0.084, 0.109);
+    cairo_pattern_add_color_stop_rgb(rim, 0, OS_RGB(EDGE_LIGHT));
+    cairo_pattern_add_color_stop_rgb(rim, OS_RGB(HEADER), 0.147);
+    cairo_pattern_add_color_stop_rgb(rim, 1, OS_RGB(PANEL));
     circle(cr, 71);
     cairo_set_source(cr, rim);
     cairo_fill_preserve(cr);
     cairo_pattern_destroy(rim);
     cairo_set_line_width(cr, 1.0);
-    cairo_set_source_rgb(cr, 0.249, 0.276, 0.327);
+    cairo_set_source_rgb(cr, OS_RGB(METAL));
     cairo_stroke(cr);
 
     circle(cr, 63);
-    cairo_set_source_rgb(cr, 0.043, 0.049, 0.067);
+    cairo_set_source_rgb(cr, OS_RGB(BG));
     cairo_fill_preserve(cr);
-    cairo_set_source_rgb(cr, 0.215, 0.235, 0.277);
+    cairo_set_source_rgb(cr, OS_RGB(EDGE));
     cairo_stroke(cr);
 
-    cairo_set_source_rgba(cr, 0.65, 0.72, 0.84, 0.24);
+    cairo_set_source_rgba(cr, OS_RGB(MUTED), 0.24);
     for (int tick = 0; tick < 48; tick++) {
         double angle = tick * G_PI / 24;
         double radius = tick % 6 == 0 ? 65.0 : 67.0;
@@ -74,13 +75,13 @@ static GdkTexture *draw_casing(int scale) {
     cairo_stroke(cr);
 
     cairo_pattern_t *hub = cairo_pattern_create_linear(0, -RING_RADIUS, 0, RING_RADIUS);
-    cairo_pattern_add_color_stop_rgb(hub, 0, 0.101, 0.115, 0.144);
-    cairo_pattern_add_color_stop_rgb(hub, 1, 0.050, 0.059, 0.081);
+    cairo_pattern_add_color_stop_rgb(hub, 0, OS_RGB(HEADER));
+    cairo_pattern_add_color_stop_rgb(hub, 1, OS_RGB(RECESS));
     circle(cr, RING_RADIUS);
     cairo_set_source(cr, hub);
     cairo_fill_preserve(cr);
     cairo_pattern_destroy(hub);
-    cairo_set_source_rgb(cr, 0.231, 0.132, 0.171);
+    cairo_set_source_rgb(cr, OS_RGB(RED_EDGE));
     cairo_set_line_width(cr, 2.5);
     cairo_stroke(cr);
 
@@ -99,9 +100,9 @@ static GdkTexture *draw_rotor(int scale) {
     cairo_clip(cr);
 
     cairo_pattern_t *metal = cairo_pattern_create_radial(0, 0, 45, 0, 0, 62);
-    cairo_pattern_add_color_stop_rgb(metal, 0, 0.145, 0.164, 0.210);
-    cairo_pattern_add_color_stop_rgb(metal, 0.68, 0.256, 0.290, 0.355);
-    cairo_pattern_add_color_stop_rgb(metal, 1, 0.351, 0.386, 0.451);
+    cairo_pattern_add_color_stop_rgb(metal, 0, OS_RGB(RAISED));
+    cairo_pattern_add_color_stop_rgb(metal, OS_RGB(METAL), 0.355);
+    cairo_pattern_add_color_stop_rgb(metal, 1, OS_RGB(METAL_LIGHT));
 
     for (int blade = 0; blade < 11; blade++) {
         cairo_save(cr);
@@ -113,7 +114,7 @@ static GdkTexture *draw_rotor(int scale) {
         cairo_close_path(cr);
         cairo_set_source(cr, metal);
         cairo_fill_preserve(cr);
-        cairo_set_source_rgba(cr, 0.64, 0.70, 0.80, 0.38);
+        cairo_set_source_rgba(cr, OS_RGB(MUTED), 0.38);
         cairo_set_line_width(cr, 0.8);
         cairo_stroke(cr);
         cairo_restore(cr);
@@ -127,7 +128,7 @@ static GdkTexture *draw_rotor(int scale) {
 static GdkTexture *draw_ring(int tenths, int scale) {
     cairo_surface_t *surface;
     cairo_t *cr = texture_context(RING_SIZE, scale, &surface);
-    cairo_set_source_rgb(cr, 1.0, 0.334, 0.385);
+    cairo_set_source_rgb(cr, OS_RGB(RED));
     cairo_set_line_width(cr, 2.5);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_arc(cr, 0, 0, RING_RADIUS, -G_PI / 2.0,
@@ -198,8 +199,8 @@ static void os_fan_gauge_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
         gtk_snapshot_append_texture(snapshot, self->ring, &ring_bounds);
     }
 
-    const GdkRGBA value = {0.95, 0.96, 0.99, 1};
-    const GdkRGBA unit = {0.66, 0.70, 0.77, 1};
+    const GdkRGBA value = {OS_RGB(INK), 1};
+    const GdkRGBA unit = {OS_RGB(MUTED), 1};
     draw_layout(snapshot, self->rpm_layout, -5, &value);
     draw_layout(snapshot, self->unit_layout, 15, &unit);
     gtk_snapshot_restore(snapshot);

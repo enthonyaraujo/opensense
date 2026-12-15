@@ -234,8 +234,8 @@ typedef struct {
 
 static void draw_series(cairo_t *cr, const App *a, const int values[HISTORY],
                         const PlotBounds *plot, gboolean temperature) {
-    const GdkRGBA color = temperature ? (GdkRGBA){1.0, 0.35, 0.40, 1}
-                                     : (GdkRGBA){0.96, 0.73, 0.38, 1};
+    const GdkRGBA color = temperature ? (GdkRGBA){OS_RGB(RED), 1}
+                                     : (GdkRGBA){OS_RGB(AMBER), 1};
     double step = (plot->right - plot->left) / (HISTORY - 1);
     unsigned oldest = (a->head + HISTORY - a->count) % HISTORY;
     unsigned j = 0;
@@ -294,7 +294,7 @@ static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height,
     const PlotBounds plot = {29.5, width - 10.5, 12.5, height - 12.5};
 
     cairo_set_line_width(cr, 1);
-    cairo_set_source_rgb(cr, 0.104, 0.116, 0.145);
+    cairo_set_source_rgb(cr, OS_RGB(CONTROL));
     for (int column = 0; column <= 6; column++) {
         double x = floor(plot.left + column * (plot.right - plot.left) / 6) + 0.5;
         cairo_move_to(cr, x, plot.top);
@@ -310,7 +310,7 @@ static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height,
     const char *levels[] = {"100", "50", "0"};
     for (int row = 0; row < 3; row++) {
         double y = floor(plot.top + row * (plot.bottom - plot.top) / 2) + 0.5;
-        cairo_set_source_rgb(cr, 0.155, 0.174, 0.215);
+        cairo_set_source_rgb(cr, OS_RGB(EDGE));
         cairo_move_to(cr, plot.left, y);
         cairo_line_to(cr, plot.right, y);
         cairo_stroke(cr);
@@ -318,7 +318,7 @@ static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height,
         int label_width, label_height;
         pango_layout_set_text(labels, levels[row], -1);
         pango_layout_get_pixel_size(labels, &label_width, &label_height);
-        cairo_set_source_rgb(cr, 0.59, 0.64, 0.72);
+        cairo_set_source_rgb(cr, OS_RGB(MUTED));
         cairo_move_to(cr, 22 - label_width, y - label_height / 2.0);
         pango_cairo_show_layout(cr, labels);
     }
@@ -1440,7 +1440,7 @@ static void activate(GtkApplication *application, gpointer data) {
     }
 
     GtkCssProvider *cssp = gtk_css_provider_new();
-    g_autofree char *full_css = g_strconcat(OPENSENSE_CSS_1, OPENSENSE_CSS_2, NULL);
+    g_autofree char *full_css = g_strconcat(OPENSENSE_PALETTE_CSS, OPENSENSE_CSS_1, OPENSENSE_CSS_2, NULL);
 #if GTK_CHECK_VERSION(4, 12, 0)
     gtk_css_provider_load_from_string(cssp, full_css);
 #else
@@ -1487,7 +1487,7 @@ static void activate(GtkApplication *application, gpointer data) {
     a->identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(a->identity, "identity");
     GtkWidget *brand = os_label(NULL, "brand");
-    gtk_label_set_markup(GTK_LABEL(brand), "Open<span foreground=\"#ff6270\">Sense</span>");
+    gtk_label_set_markup(GTK_LABEL(brand), "Open<span foreground=\"" OS_COLOR_STRING(OS_COLOR_RED) "\">Sense</span>");
     os_add(a->identity, brand);
     a->header_subtitle = os_label("Detecting hardware…", "subtle");
     gtk_label_set_ellipsize(GTK_LABEL(a->header_subtitle), PANGO_ELLIPSIZE_END);

@@ -1,3 +1,4 @@
+#include "palette.h"
 #include "chamfer.h"
 #include "render.h"
 
@@ -41,47 +42,47 @@ static GdkTexture *build_frame(int width, int height, int scale) {
     cairo_clip(cr);
 
     cairo_pattern_t *surface = cairo_pattern_create_linear(0, 0, width * 0.45, height);
-    cairo_pattern_add_color_stop_rgb(surface, 0, 0.111, 0.123, 0.147);
-    cairo_pattern_add_color_stop_rgb(surface, 1, 0.070, 0.078, 0.096);
+    cairo_pattern_add_color_stop_rgb(surface, 0, OS_RGB(PANEL));
+    cairo_pattern_add_color_stop_rgb(surface, 1, OS_RGB(RECESS));
     cairo_set_source(cr, surface);
     cairo_paint(cr);
     cairo_pattern_destroy(surface);
 
     cairo_pattern_t *rail = cairo_pattern_create_linear(0, 0, 0, HEADER_HEIGHT);
-    cairo_pattern_add_color_stop_rgb(rail, 0, 0.157, 0.170, 0.194);
-    cairo_pattern_add_color_stop_rgb(rail, 1, 0.108, 0.119, 0.141);
+    cairo_pattern_add_color_stop_rgb(rail, 0, OS_RGB(HEADER));
+    cairo_pattern_add_color_stop_rgb(rail, 1, OS_RGB(PANEL));
     cairo_set_source(cr, rail);
     cairo_rectangle(cr, 0, 0, width, HEADER_HEIGHT);
     cairo_fill(cr);
     cairo_pattern_destroy(rail);
 
     /* Fine brushing on the header rail only. */
-    cairo_set_source_rgba(cr, 0.84, 0.88, 0.96, 0.021);
+    cairo_set_source_rgba(cr, OS_RGB(INK), 0.021);
     for (int y = 2; y < HEADER_HEIGHT; y += 3)
         cairo_rectangle(cr, 0, y, width, 1);
     cairo_fill(cr);
     cairo_restore(cr);
 
     frame_path(cr, width, height, cut, 1.5);
-    cairo_set_source_rgba(cr, 0.73, 0.79, 0.88, 0.045);
+    cairo_set_source_rgba(cr, OS_RGB(MUTED), 0.045);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
     frame_path(cr, width, height, cut, 0.5);
     cairo_pattern_t *edge = cairo_pattern_create_linear(0, 0, 0, height);
-    cairo_pattern_add_color_stop_rgb(edge, 0, 0.280, 0.307, 0.354);
-    cairo_pattern_add_color_stop_rgb(edge, 0.28, 0.177, 0.194, 0.226);
-    cairo_pattern_add_color_stop_rgb(edge, 1, 0.140, 0.157, 0.188);
+    cairo_pattern_add_color_stop_rgb(edge, 0, OS_RGB(EDGE_LIGHT));
+    cairo_pattern_add_color_stop_rgb(edge, OS_RGB(EDGE), 0.226);
+    cairo_pattern_add_color_stop_rgb(edge, 1, OS_RGB(RAISED));
     cairo_set_source(cr, edge);
     cairo_stroke(cr);
     cairo_pattern_destroy(edge);
 
-    cairo_set_source_rgb(cr, 0.198, 0.220, 0.259);
+    cairo_set_source_rgb(cr, OS_RGB(EDGE));
     cairo_rectangle(cr, 1, HEADER_HEIGHT, width - 2, 1);
     cairo_fill(cr);
 
     /* Strike in the title rail, cut on the same 45° axis as the frame. */
-    cairo_set_source_rgb(cr, 0.976, 0.318, 0.365);
+    cairo_set_source_rgb(cr, OS_RGB(RED));
     cairo_move_to(cr, 15, 15);
     cairo_line_to(cr, 22, 15);
     cairo_line_to(cr, 22, 21);

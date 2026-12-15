@@ -1,0 +1,34 @@
+#pragma once
+
+/* Shared GTK CSS and Cairo color tokens. */
+#define OS_COLOR_BG 0D0D0D
+#define OS_COLOR_PANEL 151515
+#define OS_COLOR_HEADER 202020
+#define OS_COLOR_CONTROL 191919
+#define OS_COLOR_EDGE 303030
+#define OS_COLOR_RED C8102E
+#define OS_COLOR_AMBER D99A40
+#define OS_COLOR_INK E6E6E6
+#define OS_COLOR_MUTED 909090
+#define OS_COLOR_RED_TEXT EF4556
+#define OS_COLOR_RED_FILL 32141A
+#define OS_COLOR_RED_BASE 231115
+#define OS_COLOR_RED_EDGE 66212D
+#define OS_COLOR_RED_HOVER 40171F
+#define OS_COLOR_SHADOW 000000
+#define OS_COLOR_RECESS 111111
+#define OS_COLOR_RAISED 242424
+#define OS_COLOR_EDGE_LIGHT 393939
+#define OS_COLOR_METAL 494949
+#define OS_COLOR_METAL_LIGHT 565656
+#define OS_COLOR_WARNING_BG 1D1811
+#define OS_COLOR_WARNING_EDGE 403123
+#define OS_COLOR_WARNING_TEXT E6B979
+
+#define OS_COLOR_HEX_(value) 0x##value
+#define OS_COLOR_HEX(value) OS_COLOR_HEX_(value)
+#define OS_COLOR_STRING_(value) "#" #value
+#define OS_COLOR_STRING(value) OS_COLOR_STRING_(value)
+#define OS_RGB_(value) \
+    (((value) >> 16) & 255) / 255.0, (((value) >> 8) & 255) / 255.0, ((value) & 255) / 255.0
+#define OS_RGB(token) OS_RGB_(OS_COLOR_HEX(OS_COLOR_##token))
