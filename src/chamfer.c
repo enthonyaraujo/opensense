@@ -48,7 +48,7 @@ static void ensure_section_tab_texture(OsSectionTab *self, int w, int h, int sca
     cairo_surface_set_device_scale(surf, scale, scale);
     cairo_t *cr = cairo_create(surf);
 
-    double c = MIN(CHAMFER_PX, MIN(w * 0.4, h * 0.6));
+    double c = MIN(6.0, MIN(w * 0.4, h * 0.6));
     double slant = MIN(TAB_SLANT_PX, MAX(8.0, w - c - 12.0));
     double dw = (double)w;
     double dh = (double)h;
@@ -110,6 +110,8 @@ static void os_section_tab_class_init(OsSectionTabClass *klass) {
 
 static void os_section_tab_init(OsSectionTab *self) {
     gtk_widget_set_halign(GTK_WIDGET(self), GTK_ALIGN_START);
+    gtk_widget_set_margin_start(GTK_WIDGET(self), 8);
+    gtk_widget_set_margin_top(GTK_WIDGET(self), 8);
     self->label = gtk_label_new("");
     gtk_widget_add_css_class(self->label, "section-title");
     gtk_widget_set_margin_start(self->label, 20);
@@ -188,10 +190,17 @@ static void ensure_panel_texture(OsChamferPanel *self, int w, int h, int scale) 
     cairo_pattern_destroy(pat);
     cairo_surface_destroy(tile);
 
-    /* Subtle chamfered outline (#303036) */
-    cairo_set_source_rgb(cr, 0x30 / 255.0, 0x30 / 255.0, 0x36 / 255.0);
+    /* Frame: lighter 1px outer line plus darker inner line, like the reference */
+    cairo_set_source_rgb(cr, 0x4a / 255.0, 0x4a / 255.0, 0x51 / 255.0);
     cairo_set_line_width(cr, 1.0);
+    cairo_stroke_preserve(cr);
+    cairo_save(cr);
+    cairo_translate(cr, dw / 2.0, dh / 2.0);
+    cairo_scale(cr, (dw - 6.0) / dw, (dh - 6.0) / dh);
+    cairo_translate(cr, -dw / 2.0, -dh / 2.0);
+    cairo_set_source_rgb(cr, 0x0c / 255.0, 0x0c / 255.0, 0x0e / 255.0);
     cairo_stroke(cr);
+    cairo_restore(cr);
 
     cairo_destroy(cr);
     cairo_surface_flush(surf);
