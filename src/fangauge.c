@@ -164,7 +164,14 @@ static void os_fan_gauge_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     OsFanGauge *self = OS_FAN_GAUGE(widget);
     int width = gtk_widget_get_width(widget);
     int height = gtk_widget_get_height(widget);
-    int scale = gtk_widget_get_scale_factor(widget);
+    int diameter = MIN(width, height);
+    if (diameter <= 0)
+        return;
+
+    float factor = diameter / (float)GAUGE_SIZE;
+    int device_scale = gtk_widget_get_scale_factor(widget);
+    /* Keep the cached raster crisp without rebuilding it for each pixel of a resize. */
+    int scale = MAX(device_scale, (int)ceilf(factor * device_scale));
     if (self->texture_scale != scale) {
         g_clear_object(&self->casing);
         g_clear_object(&self->rotor);
@@ -174,7 +181,6 @@ static void os_fan_gauge_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
         self->ring_tenths = -1;
     }
 
-    float factor = MIN(MIN(width, height), GAUGE_SIZE) / (float)GAUGE_SIZE;
     graphene_rect_t bounds = GRAPHENE_RECT_INIT(-GAUGE_CENTER, -GAUGE_CENTER, GAUGE_SIZE, GAUGE_SIZE);
     gtk_snapshot_save(snapshot);
     gtk_snapshot_translate(snapshot, &GRAPHENE_POINT_INIT(width / 2.0f, height / 2.0f));

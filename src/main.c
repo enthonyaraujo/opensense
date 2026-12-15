@@ -18,7 +18,6 @@
 #define NARROW_BREAKPOINT 700
 #define COMPACT_BREAKPOINT 520
 #define WINDOW_MIN_WIDTH 360
-#define DASHBOARD_MAX_WIDTH 1080
 #define MAX_PROFILE_BTNS 8
 
 typedef struct App App;
@@ -1084,8 +1083,7 @@ static void apply_responsive_layout(App *a, int width) {
     a->last_win_width = width;
     settings_drawer_set_width(a->drawer, width);
 
-    int margin = MAX(width < COMPACT_BREAKPOINT ? 12 : 22,
-                     (width - DASHBOARD_MAX_WIDTH) / 2);
+    int margin = width < COMPACT_BREAKPOINT ? 12 : 22;
     gtk_widget_set_margin_start(a->main_box, margin);
     gtk_widget_set_margin_end(a->main_box, margin);
     gtk_widget_set_margin_start(a->identity, MAX(margin - 27, 0));
@@ -1095,6 +1093,7 @@ static void apply_responsive_layout(App *a, int width) {
                                                               : GTK_ORIENTATION_HORIZONTAL);
 
     gboolean narrow = width < NARROW_BREAKPOINT;
+    gtk_widget_set_vexpand(a->dashboard, !narrow);
     if (narrow != a->is_narrow) {
         a->is_narrow = narrow;
         GtkLayoutManager *layout = gtk_widget_get_layout_manager(a->dashboard);
@@ -1114,12 +1113,12 @@ static gboolean update_layout_from_allocation(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-static void on_surface_layout(GdkSurface *surface, int width, int height, gpointer data) {
-    (void)surface;
+static void on_overlay_resize(GtkDrawingArea *area, int width, int height, gpointer data) {
+    (void)area;
     (void)width;
     (void)height;
     App *a = data;
-    /* Read the allocated content width after GTK lays out the surface and its shadows. */
+    /* Apply layout changes outside the allocation pass. */
     if (!a->layout_idle)
         a->layout_idle = g_idle_add(update_layout_from_allocation, a);
 }
@@ -1168,7 +1167,6 @@ static void on_window_realize(GtkWidget *w, gpointer data) {
     if (surface) {
         if (GDK_IS_TOPLEVEL(surface))
             g_signal_connect(surface, "notify::state", G_CALLBACK(on_toplevel_state_notify), a);
-        g_signal_connect(surface, "layout", G_CALLBACK(on_surface_layout), a);
     }
 }
 
@@ -1246,6 +1244,7 @@ static GtkWidget *build_fan_panel(App *a) {
 
     GtkWidget *gauges = os_box(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_box_set_homogeneous(GTK_BOX(gauges), TRUE);
+    gtk_widget_set_vexpand(gauges, TRUE);
     for (int i = 0; i < 2; i++) {
         a->fan_state[i] = (FanSlot){.app = a, .index = i};
 
@@ -1257,6 +1256,7 @@ static GtkWidget *build_fan_panel(App *a) {
         os_add(col, title);
 
         a->gauge[i] = os_fan_gauge_new(i ? "GPU fan speed" : "CPU fan speed");
+        gtk_widget_set_vexpand(a->gauge[i], TRUE);
         os_add(col, a->gauge[i]);
 
         /* Custom slider row (hidden unless Custom mode is active) */
@@ -1477,6 +1477,12 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
     gtk_overlay_set_child(GTK_OVERLAY(a->overlay), scroll);
 
+    /* Observe the allocated viewport, including compositor-driven maximize and restore. */
+    GtkWidget *allocation_observer = gtk_drawing_area_new();
+    gtk_widget_set_can_target(allocation_observer, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(a->overlay), allocation_observer);
+    g_signal_connect(allocation_observer, "resize", G_CALLBACK(on_overlay_resize), a);
+
     a->main_box = os_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_top(a->main_box, 16);
     gtk_widget_set_margin_bottom(a->main_box, 16);
@@ -1542,7 +1548,9 @@ static void activate(GtkApplication *application, gpointer data) {
 
     GtkWidget *controls = os_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_hexpand(controls, TRUE);
-    os_add(controls, build_fan_panel(a));
+    GtkWidget *fan_panel = build_fan_panel(a);
+    gtk_widget_set_vexpand(fan_panel, TRUE);
+    os_add(controls, fan_panel);
     os_add(controls, build_power_panel(a));
     gtk_grid_attach(GTK_GRID(a->dashboard), controls, 0, 0, 7, 1);
     gtk_grid_attach(GTK_GRID(a->dashboard), build_monitor_panel(a), 7, 0, 6, 1);
