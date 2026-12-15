@@ -52,7 +52,6 @@ struct App {
     GtkWidget *main_box;
     GtkWidget *header_subtitle;
     GtkWidget *settings_btn;
-    GtkWidget *settings_btn_label;
 
     /* Dismissible relogin / driver banner */
     GtkWidget *relog_banner;
@@ -1084,7 +1083,6 @@ static void fit_window_layout(App *a, int width) {
     int margin = compact ? 12 : DASHBOARD_MARGIN;
     gtk_widget_set_margin_start(a->main_box, margin);
     gtk_widget_set_margin_end(a->main_box, margin);
-    gtk_widget_set_visible(a->settings_btn_label, !compact);
     gtk_orientable_set_orientation(GTK_ORIENTABLE(a->relog_banner),
                                    compact ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
 
@@ -1498,16 +1496,9 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), identity);
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), os_box(GTK_ORIENTATION_HORIZONTAL, 0));
 
-    a->settings_btn = gtk_button_new();
+    a->settings_btn = gtk_button_new_from_icon_name("emblem-system-symbolic");
     gtk_widget_add_css_class(a->settings_btn, "os-btn");
     gtk_widget_set_valign(a->settings_btn, GTK_ALIGN_CENTER);
-    GtkWidget *settings_content = os_box(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_halign(settings_content, GTK_ALIGN_CENTER);
-    os_add(settings_content, gtk_image_new_from_icon_name("emblem-system-symbolic"));
-    a->settings_btn_label = os_label("Settings", NULL);
-    gtk_label_set_ellipsize(GTK_LABEL(a->settings_btn_label), PANGO_ELLIPSIZE_END);
-    os_add(settings_content, a->settings_btn_label);
-    gtk_button_set_child(GTK_BUTTON(a->settings_btn), settings_content);
     gtk_accessible_update_property(GTK_ACCESSIBLE(a->settings_btn), GTK_ACCESSIBLE_PROPERTY_LABEL,
                                    "Settings", -1);
     gtk_accessible_update_state(GTK_ACCESSIBLE(a->settings_btn), GTK_ACCESSIBLE_STATE_EXPANDED, FALSE, -1);
