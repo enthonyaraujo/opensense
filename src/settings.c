@@ -908,39 +908,48 @@ static GtkWidget *build_rgb_tab(SettingsDrawer *sd) {
     s_add(r1, sd->rgb_dir);
     s_add(sd->rgb_controls_box, r1);
 
-    GtkWidget *r2 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    s_add(r2, s_label("Speed", "subtle"));
-    sd->rgb_speed = gtk_spin_button_new_with_range(0, 9, 1);
-    s_add(r2, sd->rgb_speed);
-    s_add(r2, s_label("Brightness", "subtle"));
-    sd->rgb_bright = gtk_spin_button_new_with_range(0, 100, 5);
-    s_add(r2, sd->rgb_bright);
-    s_add(sd->rgb_controls_box, r2);
+    GtkWidget *values = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(values), 10);
+    gtk_grid_set_row_spacing(GTK_GRID(values), 5);
 
-    GtkWidget *r3 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    s_add(r3, s_label("RGB", "subtle"));
+    sd->rgb_speed = gtk_spin_button_new_with_range(0, 9, 1);
+    sd->rgb_bright = gtk_spin_button_new_with_range(0, 100, 5);
     sd->rgb_r = gtk_spin_button_new_with_range(0, 255, 1);
     sd->rgb_g = gtk_spin_button_new_with_range(0, 255, 1);
     sd->rgb_b = gtk_spin_button_new_with_range(0, 255, 1);
-    s_add(r3, sd->rgb_r);
-    s_add(r3, sd->rgb_g);
-    s_add(r3, sd->rgb_b);
-    s_add(sd->rgb_controls_box, r3);
+    const char *labels[] = {"Speed", "Brightness", "Red", "Green", "Blue"};
+    GtkWidget *fields[] = {sd->rgb_speed, sd->rgb_bright, sd->rgb_r, sd->rgb_g, sd->rgb_b};
+    for (int i = 0; i < 5; i++) {
+        GtkWidget *label = s_label(labels[i], "subtle");
+        gtk_widget_set_hexpand(label, TRUE);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(fields[i]), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                       labels[i], -1);
+        gtk_grid_attach(GTK_GRID(values), label, 0, i, 1, 1);
+        gtk_grid_attach(GTK_GRID(values), fields[i], 1, i, 1, 1);
+    }
+    s_add(sd->rgb_controls_box, values);
 
     sd->rgb_apply_fx = s_button("Apply effect", "action");
     g_signal_connect(sd->rgb_apply_fx, "clicked", G_CALLBACK(on_rgb_fx_apply), sd);
     s_add(sd->rgb_controls_box, sd->rgb_apply_fx);
 
     s_add(sd->rgb_controls_box, s_label("Per-zone colors (hex)", "section"));
-    GtkWidget *zrow = s_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *zones = gtk_grid_new();
+    gtk_grid_set_column_homogeneous(GTK_GRID(zones), TRUE);
+    gtk_grid_set_column_spacing(GTK_GRID(zones), 6);
+    gtk_grid_set_row_spacing(GTK_GRID(zones), 5);
     for (int i = 0; i < 4; i++) {
         sd->rgb_zone_entry[i] = gtk_entry_new();
         gtk_entry_set_max_length(GTK_ENTRY(sd->rgb_zone_entry[i]), 7);
         gtk_editable_set_width_chars(GTK_EDITABLE(sd->rgb_zone_entry[i]), 7);
         gtk_widget_set_hexpand(sd->rgb_zone_entry[i], TRUE);
-        s_add(zrow, sd->rgb_zone_entry[i]);
+        g_autofree char *label = g_strdup_printf("Zone %d", i + 1);
+        gtk_entry_set_placeholder_text(GTK_ENTRY(sd->rgb_zone_entry[i]), label);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(sd->rgb_zone_entry[i]), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                       label, -1);
+        gtk_grid_attach(GTK_GRID(zones), sd->rgb_zone_entry[i], i % 2, i / 2, 1, 1);
     }
-    s_add(sd->rgb_controls_box, zrow);
+    s_add(sd->rgb_controls_box, zones);
 
     GtkWidget *zb_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
     s_add(zb_row, s_label("Zone brightness", "subtle"));
@@ -959,7 +968,7 @@ static GtkWidget *build_rgb_tab(SettingsDrawer *sd) {
 static GtkWidget *build_driver_tab(SettingsDrawer *sd) {
     GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 10);
 
-    sd->drv_state_lbl = s_label("Inspecting driver state…", "device");
+    sd->drv_state_lbl = s_label("Inspecting driver state…", "driver-state");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_state_lbl), TRUE);
     s_add(root, sd->drv_state_lbl);
 
@@ -1055,11 +1064,12 @@ SettingsDrawer *settings_drawer_create(GtkWindow *parent_window,
     s_add(head, close_btn);
     s_add(sd->root_panel, head);
 
-    GtkWidget *tabs = s_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *tabs = s_box(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_add_css_class(tabs, "segments");
     const char *tab_titles[] = {"Hardware", "Keyboard RGB", "Driver"};
     for (int i = 0; i < 3; i++) {
         sd->tab_btn[i] = gtk_toggle_button_new_with_label(tab_titles[i]);
-        gtk_widget_add_css_class(sd->tab_btn[i], "os-btn");
+        gtk_widget_add_css_class(sd->tab_btn[i], "os-segment");
         gtk_widget_set_hexpand(sd->tab_btn[i], TRUE);
         g_signal_connect(sd->tab_btn[i], "clicked", G_CALLBACK(on_tab_clicked), sd);
         s_add(tabs, sd->tab_btn[i]);
@@ -1135,8 +1145,9 @@ gboolean settings_drawer_is_open(SettingsDrawer *sd) {
 void settings_drawer_set_width(SettingsDrawer *sd, int window_width) {
     if (!sd || sd->destroyed || !sd->root_panel)
         return;
-    int w = (window_width > 0 && window_width < 460) ? MAX(280, window_width) : 440;
-    gtk_widget_set_size_request(sd->root_panel, w, -1);
+    gboolean full_width = window_width <= 440;
+    gtk_widget_set_halign(sd->root_panel, full_width ? GTK_ALIGN_FILL : GTK_ALIGN_END);
+    gtk_widget_set_size_request(sd->root_panel, full_width ? -1 : 440, -1);
 }
 
 void settings_drawer_destroy(SettingsDrawer *sd) {

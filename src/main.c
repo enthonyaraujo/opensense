@@ -15,7 +15,10 @@
 #include "style.h"
 
 #define HISTORY 120
-#define NARROW_BREAKPOINT 780
+#define NARROW_BREAKPOINT 700
+#define COMPACT_BREAKPOINT 520
+#define WINDOW_MIN_WIDTH 360
+#define DASHBOARD_MAX_WIDTH 1080
 #define MAX_PROFILE_BTNS 8
 
 typedef struct App App;
@@ -42,8 +45,10 @@ struct App {
     GtkWidget *overlay;
     GtkWidget *scrim;
     GtkWidget *main_box;
+    GtkWidget *identity;
     GtkWidget *header_subtitle;
     GtkWidget *settings_btn;
+    GtkWidget *settings_btn_label;
 
     /* Dismissible relogin / driver banner */
     GtkWidget *relog_banner;
@@ -52,8 +57,6 @@ struct App {
     gboolean banner_dismissed;
 
     /* Fan control */
-    GtkWidget *fan_body;
-    GtkWidget *fan_modes_box;
     GtkWidget *mode[3];
     GtkWidget *fan_hint;
     GtkWidget *custom_box[2];
@@ -67,8 +70,7 @@ struct App {
     gboolean updating_sliders;
 
     /* Power plan & Monitoring */
-    GtkWidget *lower_box;
-    GtkWidget *power_panel_w;
+    GtkWidget *dashboard;
     GtkWidget *power_tab[2]; /* 0=AC, 1=Battery */
     GtkWidget *profile_box;
     GtkWidget *profile_btns[MAX_PROFILE_BTNS];
@@ -115,6 +117,7 @@ struct App {
     gboolean reduce_motion;
     gboolean is_narrow;
     int last_win_width;
+    guint layout_idle;
 
     /* Capture support for visual verification */
     gboolean captured;
@@ -182,14 +185,14 @@ static GtkWidget *os_button(const char *title, const char *extra_class) {
     return w;
 }
 
-static GtkWidget *os_list_button(const char *title, gboolean toggle) {
-    GtkWidget *w = toggle ? gtk_toggle_button_new_with_label(title)
-                          : gtk_button_new_with_label(title);
-    gtk_widget_add_css_class(w, "os-list-item");
-    GtkWidget *lbl = gtk_button_get_child(GTK_BUTTON(w));
-    if (GTK_IS_LABEL(lbl))
-        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-    return w;
+static GtkWidget *profile_button(const char *title) {
+    GtkWidget *button = gtk_button_new_with_label(title);
+    gtk_widget_add_css_class(button, "os-profile");
+    GtkLabel *label = GTK_LABEL(gtk_button_get_child(GTK_BUTTON(button)));
+    gtk_label_set_xalign(label, 0);
+    gtk_label_set_wrap(label, TRUE);
+    gtk_label_set_wrap_mode(label, PANGO_WRAP_WORD_CHAR);
+    return button;
 }
 
 static void trigger_slide_in(GtkWidget *w) {
@@ -225,58 +228,106 @@ static void show_toast(const char *text, gpointer data) {
 
 /* --- Monitoring chart rendering --- */
 
-static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) {
+typedef struct {
+    double left, right, top, bottom;
+} PlotBounds;
+
+static void draw_series(cairo_t *cr, const App *a, const int values[HISTORY],
+                        const PlotBounds *plot, gboolean temperature) {
+    const GdkRGBA color = temperature ? (GdkRGBA){1.0, 0.35, 0.40, 1}
+                                     : (GdkRGBA){0.96, 0.73, 0.38, 1};
+    double step = (plot->right - plot->left) / (HISTORY - 1);
+    unsigned oldest = (a->head + HISTORY - a->count) % HISTORY;
+    unsigned j = 0;
+
+    while (j < a->count) {
+        if (values[(oldest + j) % HISTORY] < 0) {
+            j++;
+            continue;
+        }
+
+        unsigned first = j;
+        double start_x = plot->right - (a->count - 1 - j) * step;
+        double x = start_x, y = 0;
+        for (; j < a->count; j++) {
+            int value = values[(oldest + j) % HISTORY];
+            if (value < 0)
+                break;
+            x = plot->right - (a->count - 1 - j) * step;
+            y = plot->bottom - CLAMP(value, 0, 100) * (plot->bottom - plot->top) / 100.0;
+            if (j == first)
+                cairo_move_to(cr, x, y);
+            else
+                cairo_line_to(cr, x, y);
+        }
+
+        if (temperature && j > first + 1) {
+            cairo_path_t *trace = cairo_copy_path(cr);
+            cairo_line_to(cr, x, plot->bottom);
+            cairo_line_to(cr, start_x, plot->bottom);
+            cairo_close_path(cr);
+            cairo_pattern_t *fill = cairo_pattern_create_linear(0, plot->top, 0, plot->bottom);
+            cairo_pattern_add_color_stop_rgba(fill, 0, color.red, color.green, color.blue, 0.27);
+            cairo_pattern_add_color_stop_rgba(fill, 1, color.red, color.green, color.blue, 0.025);
+            cairo_set_source(cr, fill);
+            cairo_fill(cr);
+            cairo_pattern_destroy(fill);
+            cairo_append_path(cr, trace);
+            cairo_path_destroy(trace);
+        }
+
+        cairo_set_source_rgba(cr, color.red, color.green, color.blue, 1);
+        cairo_set_line_width(cr, temperature ? 1.75 : 1.5);
+        cairo_stroke(cr);
+        if (j == first + 1 || j == a->count) {
+            cairo_arc(cr, x, y, 2.2, 0, 2.0 * G_PI);
+            cairo_fill(cr);
+        }
+    }
+}
+
+static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
     (void)area;
     ChartData *cd = data;
     App *a = cd->app;
     int i = cd->index;
+    const PlotBounds plot = {29.5, width - 10.5, 12.5, height - 12.5};
 
-    double cw = MAX(1, w), ch = MAX(1, h);
-    /* Background #0f0f11 */
-    cairo_set_source_rgb(cr, 0.059, 0.059, 0.067);
-    cairo_paint(cr);
-
-    /* Horizontal grid lines #26262a */
-    cairo_set_line_width(cr, 1.0);
-    cairo_set_source_rgb(cr, 0.149, 0.149, 0.165);
-    for (int j = 1; j <= 3; j++) {
-        double y = ch * j / 4.0;
-        cairo_move_to(cr, 0, y);
-        cairo_line_to(cr, cw, y);
+    cairo_set_line_width(cr, 1);
+    cairo_set_source_rgb(cr, 0.104, 0.116, 0.145);
+    for (int column = 0; column <= 6; column++) {
+        double x = floor(plot.left + column * (plot.right - plot.left) / 6) + 0.5;
+        cairo_move_to(cr, x, plot.top);
+        cairo_line_to(cr, x, plot.bottom);
     }
     cairo_stroke(cr);
 
-    /* Series 0 = temp (#e23a42, 0-100°C), Series 1 = usage (#f0a94b, 0-100%) */
-    for (int series = 0; series < 2; series++) {
-        int *values = series ? a->loads[i] : a->temps[i];
-        if (series == 0)
-            cairo_set_source_rgb(cr, 0.886, 0.227, 0.259);
-        else
-            cairo_set_source_rgb(cr, 0.941, 0.663, 0.294);
-        cairo_set_line_width(cr, 2.0);
+    PangoLayout *labels = pango_cairo_create_layout(cr);
+    PangoFontDescription *font = pango_font_description_from_string("monospace");
+    pango_font_description_set_absolute_size(font, 10 * PANGO_SCALE);
+    pango_layout_set_font_description(labels, font);
+    pango_font_description_free(font);
+    const char *levels[] = {"100", "50", "0"};
+    for (int row = 0; row < 3; row++) {
+        double y = floor(plot.top + row * (plot.bottom - plot.top) / 2) + 0.5;
+        cairo_set_source_rgb(cr, 0.155, 0.174, 0.215);
+        cairo_move_to(cr, plot.left, y);
+        cairo_line_to(cr, plot.right, y);
+        cairo_stroke(cr);
 
-        gboolean started = FALSE;
-        for (unsigned j = 0; j < a->count; j++) {
-            unsigned idx = (a->head + HISTORY - a->count + j) % HISTORY;
-            int val = values[idx];
-            if (val < 0) {
-                if (started) {
-                    cairo_stroke(cr);
-                    started = FALSE;
-                }
-                continue;
-            }
-            double x = cw * (double)(HISTORY - a->count + j) / (double)(HISTORY - 1);
-            double y = (ch - 2.0) - (CLAMP(val, 0, 100) / 100.0) * (ch - 4.0);
-            if (started)
-                cairo_line_to(cr, x, y);
-            else
-                cairo_move_to(cr, x, y);
-            started = TRUE;
-        }
-        if (started)
-            cairo_stroke(cr);
+        int label_width, label_height;
+        pango_layout_set_text(labels, levels[row], -1);
+        pango_layout_get_pixel_size(labels, &label_width, &label_height);
+        cairo_set_source_rgb(cr, 0.59, 0.64, 0.72);
+        cairo_move_to(cr, 22 - label_width, y - label_height / 2.0);
+        pango_cairo_show_layout(cr, labels);
     }
+    g_object_unref(labels);
+
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    draw_series(cr, a, a->temps[i], &plot, TRUE);
+    draw_series(cr, a, a->loads[i], &plot, FALSE);
 }
 
 /* --- Profile label formatting (never hardcoding assumed choices) --- */
@@ -441,7 +492,7 @@ static void custom_clicked(GtkButton *w, gpointer data) {
         }
     }
     gtk_label_set_text(GTK_LABEL(a->fan_hint),
-                       "Drag each fan from 50% to 100%, or toggle Auto per fan. Applies on release.");
+                       "Set each fan to Auto or 50–100%. Changes apply on release.");
 }
 
 static void apply_current_custom_fans(App *a) {
@@ -602,7 +653,7 @@ static void sync_profile_buttons(App *a) {
 
         GtkWidget *child;
         while ((child = gtk_widget_get_first_child(a->profile_box)) != NULL)
-            gtk_box_remove(GTK_BOX(a->profile_box), child);
+            gtk_grid_remove(GTK_GRID(a->profile_box), child);
         a->profile_count = 0;
 
         g_auto(GStrv) tokens = g_strsplit_set(s->choices, " \t\n", -1);
@@ -616,16 +667,16 @@ static void sync_profile_buttons(App *a) {
             g_strlcpy(a->profile_names[idx], tokens[i], sizeof(a->profile_names[idx]));
             char nice[64];
             format_profile_label(tokens[i], nice, sizeof(nice));
-            GtkWidget *btn = os_list_button(nice, FALSE);
+            GtkWidget *btn = profile_button(nice);
             g_signal_connect(btn, "clicked", G_CALLBACK(on_profile_btn_clicked), a);
             a->profile_btns[idx] = btn;
-            os_add(a->profile_box, btn);
+            gtk_grid_attach(GTK_GRID(a->profile_box), btn, idx % 2, idx / 2, 1, 1);
         }
 
         if (a->profile_count == 0) {
             GtkWidget *empty = os_label("Unavailable until Linuwu-Sense is loaded.", "subtle");
             gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
-            os_add(a->profile_box, empty);
+            gtk_grid_attach(GTK_GRID(a->profile_box), empty, 0, 0, 2, 1);
         }
     }
 
@@ -680,8 +731,9 @@ static void update_header_and_banner(App *a) {
         drv_str = "driver not detected";
     }
 
-    g_autofree char *sub = g_strdup_printf("%s, %s", s->model[0] ? s->model : "Unknown model", drv_str);
+    g_autofree char *sub = g_strdup_printf("%s  ·  %s", s->model[0] ? s->model : "Unknown model", drv_str);
     gtk_label_set_text(GTK_LABEL(a->header_subtitle), sub);
+    gtk_widget_set_tooltip_text(a->header_subtitle, sub);
 
     /* Relogin or missing-driver banner (shown only when needed, dismissible) */
     if (!a->banner_dismissed && a->diag_ready) {
@@ -716,7 +768,7 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     else g_strlcpy(health_buf, "health --", sizeof(health_buf));
 
     const char *ac_str = s->ac == 1 ? "On AC" : (s->ac == 0 ? "On battery" : "Power unknown");
-    g_snprintf(pwr_buf, sizeof(pwr_buf), "%s, %s, %s", ac_str, bat_buf, health_buf);
+    g_snprintf(pwr_buf, sizeof(pwr_buf), "%s  ·  %s  ·  %s", ac_str, bat_buf, health_buf);
     gtk_label_set_text(GTK_LABEL(a->power_summary), pwr_buf);
 
     /* Monitoring rows + Fan gauges */
@@ -737,10 +789,10 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
 
         char tbuf[24], lbuf[24], sbuf[64];
         if (s->temp[i] >= 0) g_snprintf(tbuf, sizeof(tbuf), "%d°C", s->temp[i]);
-        else g_strlcpy(tbuf, "--°C", sizeof(tbuf));
+        else g_strlcpy(tbuf, "— °C", sizeof(tbuf));
 
         if (s->load[i] >= 0) g_snprintf(lbuf, sizeof(lbuf), "%d%% load", s->load[i]);
-        else g_strlcpy(lbuf, "--% load", sizeof(lbuf));
+        else g_strlcpy(lbuf, "— %", sizeof(lbuf));
 
         gtk_label_set_text(GTK_LABEL(a->temp_lbl[i]), tbuf);
         gtk_label_set_text(GTK_LABEL(a->load_lbl[i]), lbuf);
@@ -754,6 +806,7 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
         else
             g_strlcpy(sbuf, "", sizeof(sbuf));
         gtk_label_set_text(GTK_LABEL(a->sub_lbl[i]), sbuf);
+        gtk_widget_set_visible(a->sub_lbl[i], sbuf[0] != '\0');
 
         /* Fan power ring target % & GPU-accelerated gauge update */
         double ring_pct = 0.0;
@@ -808,14 +861,14 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     }
 
     if (!s->driver) {
-        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load Linuwu-Sense in Settings to enable fan monitoring and control.");
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load Linuwu-Sense in Settings to enable fan control.");
     } else if (active_mode == 0) {
         gtk_label_set_text(GTK_LABEL(a->fan_hint), "The firmware is controlling both fans.");
     } else if (active_mode == 1) {
         gtk_label_set_text(GTK_LABEL(a->fan_hint), "Both fans at full speed.");
     } else {
         gtk_label_set_text(GTK_LABEL(a->fan_hint),
-                           "Drag each fan from 50% to 100%, or toggle Auto per fan. Applies on release.");
+                           "Set each fan to Auto or 50–100%. Changes apply on release.");
     }
 
     sync_profile_buttons(a);
@@ -1031,36 +1084,44 @@ static void apply_responsive_layout(App *a, int width) {
     a->last_win_width = width;
     settings_drawer_set_width(a->drawer, width);
 
-    gboolean narrow = (width < NARROW_BREAKPOINT);
-    if (narrow == a->is_narrow)
-        return;
-    a->is_narrow = narrow;
+    int margin = MAX(width < COMPACT_BREAKPOINT ? 12 : 22,
+                     (width - DASHBOARD_MAX_WIDTH) / 2);
+    gtk_widget_set_margin_start(a->main_box, margin);
+    gtk_widget_set_margin_end(a->main_box, margin);
+    gtk_widget_set_margin_start(a->identity, MAX(margin - 27, 0));
+    gtk_widget_set_visible(a->settings_btn_label, width >= COMPACT_BREAKPOINT);
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(a->relog_banner),
+                                   width < COMPACT_BREAKPOINT ? GTK_ORIENTATION_VERTICAL
+                                                              : GTK_ORIENTATION_HORIZONTAL);
 
-    if (narrow) {
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(a->fan_body), GTK_ORIENTATION_VERTICAL);
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(a->fan_modes_box), GTK_ORIENTATION_HORIZONTAL);
-        gtk_widget_set_size_request(a->fan_modes_box, -1, -1);
-        for (int i = 0; i < 3; i++)
-            gtk_widget_set_hexpand(a->mode[i], TRUE);
-
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(a->lower_box), GTK_ORIENTATION_VERTICAL);
-        gtk_widget_set_size_request(a->power_panel_w, -1, -1);
-    } else {
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(a->fan_body), GTK_ORIENTATION_HORIZONTAL);
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(a->fan_modes_box), GTK_ORIENTATION_VERTICAL);
-        gtk_widget_set_size_request(a->fan_modes_box, 150, -1);
-        for (int i = 0; i < 3; i++)
-            gtk_widget_set_hexpand(a->mode[i], FALSE);
-
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(a->lower_box), GTK_ORIENTATION_HORIZONTAL);
-        gtk_widget_set_size_request(a->power_panel_w, 240, -1);
+    gboolean narrow = width < NARROW_BREAKPOINT;
+    if (narrow != a->is_narrow) {
+        a->is_narrow = narrow;
+        GtkLayoutManager *layout = gtk_widget_get_layout_manager(a->dashboard);
+        GtkGridLayoutChild *monitor = GTK_GRID_LAYOUT_CHILD(
+            gtk_layout_manager_get_layout_child(layout, a->monitor_panel_w));
+        gtk_grid_layout_child_set_column(monitor, narrow ? 0 : 7);
+        gtk_grid_layout_child_set_row(monitor, narrow ? 1 : 0);
+        gtk_grid_layout_child_set_column_span(monitor, narrow ? 7 : 6);
+        gtk_widget_set_margin_start(a->monitor_panel_w, narrow ? 0 : 12);
     }
+}
+
+static gboolean update_layout_from_allocation(gpointer data) {
+    App *a = data;
+    a->layout_idle = 0;
+    apply_responsive_layout(a, gtk_widget_get_width(a->overlay));
+    return G_SOURCE_REMOVE;
 }
 
 static void on_surface_layout(GdkSurface *surface, int width, int height, gpointer data) {
     (void)surface;
+    (void)width;
     (void)height;
-    apply_responsive_layout(data, width);
+    App *a = data;
+    /* Read the allocated content width after GTK lays out the surface and its shadows. */
+    if (!a->layout_idle)
+        a->layout_idle = g_idle_add(update_layout_from_allocation, a);
 }
 
 static void sync_reduce_motion(App *a) {
@@ -1168,25 +1229,28 @@ static void setup_sleep_monitor(App *a) {
 static GtkWidget *build_fan_panel(App *a) {
     GtkWidget *p = os_chamfer_panel_new("Fan control");
     GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(p));
-    a->fan_body = os_box(GTK_ORIENTATION_HORIZONTAL, 16);
-
-    a->fan_modes_box = os_box(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_size_request(a->fan_modes_box, 150, -1);
+    GtkWidget *modes = os_box(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_box_set_homogeneous(GTK_BOX(modes), TRUE);
+    gtk_widget_add_css_class(modes, "segments");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(modes), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                   "Fan mode", -1);
     const char *names[] = {"Auto", "Max", "Custom"};
     GCallback callbacks[] = {G_CALLBACK(auto_clicked), G_CALLBACK(max_clicked), G_CALLBACK(custom_clicked)};
     for (int i = 0; i < 3; i++) {
-        a->mode[i] = os_list_button(names[i], TRUE);
+        a->mode[i] = gtk_toggle_button_new_with_label(names[i]);
+        gtk_widget_add_css_class(a->mode[i], "os-segment");
         g_signal_connect(a->mode[i], "clicked", callbacks[i], a);
-        os_add(a->fan_modes_box, a->mode[i]);
+        os_add(modes, a->mode[i]);
     }
-    os_add(a->fan_body, a->fan_modes_box);
+    os_add(content, modes);
 
+    GtkWidget *gauges = os_box(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_set_homogeneous(GTK_BOX(gauges), TRUE);
     for (int i = 0; i < 2; i++) {
         a->fan_state[i] = (FanSlot){.app = a, .index = i};
 
-        GtkWidget *col = os_box(GTK_ORIENTATION_VERTICAL, 8);
-        gtk_widget_set_hexpand(col, TRUE);
-        gtk_widget_set_halign(col, GTK_ALIGN_FILL);
+        GtkWidget *col = os_box(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_widget_add_css_class(col, "fan-well");
 
         GtkWidget *title = os_label(i ? "GPU fan" : "CPU fan", "device");
         gtk_label_set_xalign(GTK_LABEL(title), 0.5);
@@ -1196,14 +1260,15 @@ static GtkWidget *build_fan_panel(App *a) {
         os_add(col, a->gauge[i]);
 
         /* Custom slider row (hidden unless Custom mode is active) */
-        a->custom_box[i] = os_box(GTK_ORIENTATION_HORIZONTAL, 8);
+        a->custom_box[i] = gtk_grid_new();
+        gtk_grid_set_column_spacing(GTK_GRID(a->custom_box[i]), 8);
         gtk_widget_set_visible(a->custom_box[i], FALSE);
 
         a->auto_chk[i] = gtk_toggle_button_new_with_label("Auto");
         gtk_widget_add_css_class(a->auto_chk[i], "os-btn");
         gtk_widget_add_css_class(a->auto_chk[i], "os-compact");
         g_signal_connect(a->auto_chk[i], "toggled", G_CALLBACK(on_fan_auto_toggled), a);
-        os_add(a->custom_box[i], a->auto_chk[i]);
+        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->auto_chk[i], 0, 0, 1, 1);
 
         a->sliders[i] = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 50, 100, 1);
         gtk_widget_add_css_class(a->sliders[i], "os-scale");
@@ -1221,17 +1286,17 @@ static GtkWidget *build_fan_panel(App *a) {
         g_signal_connect(click, "pressed", G_CALLBACK(on_slider_pressed), &a->fan_state[i]);
         g_signal_connect(click, "released", G_CALLBACK(on_slider_released), &a->fan_state[i]);
         gtk_widget_add_controller(a->sliders[i], GTK_EVENT_CONTROLLER(click));
-        os_add(a->custom_box[i], a->sliders[i]);
+        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->sliders[i], 0, 1, 2, 1);
 
         a->pct_lbl[i] = os_label("70%", "pct-readout");
         gtk_label_set_xalign(GTK_LABEL(a->pct_lbl[i]), 1.0);
-        os_add(a->custom_box[i], a->pct_lbl[i]);
+        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->pct_lbl[i], 1, 0, 1, 1);
 
         os_add(col, a->custom_box[i]);
-        os_add(a->fan_body, col);
+        os_add(gauges, col);
     }
 
-    os_add(content, a->fan_body);
+    os_add(content, gauges);
     a->fan_hint = os_label("The firmware is controlling both fans.", "subtle");
     gtk_label_set_wrap(GTK_LABEL(a->fan_hint), TRUE);
     os_add(content, a->fan_hint);
@@ -1239,73 +1304,100 @@ static GtkWidget *build_fan_panel(App *a) {
 }
 
 static GtkWidget *build_power_panel(App *a) {
-    a->power_panel_w = os_chamfer_panel_new("Power plan");
-    gtk_widget_set_size_request(a->power_panel_w, 240, -1);
-    GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(a->power_panel_w));
+    GtkWidget *panel = os_chamfer_panel_new("Power plan");
+    GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(panel));
 
-    GtkWidget *tabs = gtk_grid_new();
-    gtk_grid_set_column_homogeneous(GTK_GRID(tabs), TRUE);
-    gtk_widget_add_css_class(tabs, "trap-bar");
+    GtkWidget *tabs = os_box(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_box_set_homogeneous(GTK_BOX(tabs), TRUE);
+    gtk_widget_add_css_class(tabs, "segments");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(tabs), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                   "Power source", -1);
     const char *tab_names[] = {"AC", "Battery"};
     for (int i = 0; i < 2; i++) {
-        a->power_tab[i] = os_trap_tab_new(tab_names[i]);
-        gtk_widget_set_hexpand(a->power_tab[i], TRUE);
-        gtk_widget_set_halign(a->power_tab[i], GTK_ALIGN_FILL);
+        a->power_tab[i] = gtk_toggle_button_new_with_label(tab_names[i]);
+        gtk_widget_add_css_class(a->power_tab[i], "os-segment");
         g_signal_connect(a->power_tab[i], "clicked", G_CALLBACK(on_power_tab_clicked), a);
-        gtk_grid_attach(GTK_GRID(tabs), a->power_tab[i], i, 0, 1, 1);
+        os_add(tabs, a->power_tab[i]);
     }
     os_add(content, tabs);
 
-    a->profile_box = os_box(GTK_ORIENTATION_VERTICAL, 0);
+    a->profile_box = gtk_grid_new();
+    gtk_grid_set_column_homogeneous(GTK_GRID(a->profile_box), TRUE);
+    gtk_grid_set_column_spacing(GTK_GRID(a->profile_box), 6);
+    gtk_grid_set_row_spacing(GTK_GRID(a->profile_box), 5);
     os_add(content, a->profile_box);
 
-    a->power_summary = os_label("Reading power state…", "subtle");
+    a->power_summary = os_label("Reading power state…", "power-summary");
     gtk_label_set_wrap(GTK_LABEL(a->power_summary), TRUE);
     os_add(content, a->power_summary);
-    return a->power_panel_w;
+    return panel;
 }
 
 static GtkWidget *build_monitor_panel(App *a) {
     a->monitor_panel_w = os_chamfer_panel_new("Monitoring");
-    gtk_widget_set_hexpand(a->monitor_panel_w, TRUE);
     GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(a->monitor_panel_w));
 
+    GtkWidget *legend = os_box(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_widget_add_css_class(legend, "plot-legend");
+    os_add(legend, os_label("Temperature", "temp-key"));
+    os_add(legend, os_label("Load", "load-key"));
+    g_autofree char *history_label = g_strdup_printf("Last %d samples", HISTORY);
+    GtkWidget *window = os_label(history_label, "subtle");
+    gtk_widget_set_hexpand(window, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(window), 1);
+    os_add(legend, window);
+    os_add(content, legend);
+
+    GtkWidget *cards = os_box(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_box_set_homogeneous(GTK_BOX(cards), TRUE);
+    gtk_widget_set_vexpand(cards, TRUE);
     for (int i = 0; i < 2; i++) {
         a->chart_data[i] = (ChartData){.app = a, .index = i};
 
-        GtkWidget *row = os_box(GTK_ORIENTATION_HORIZONTAL, 14);
-        gtk_widget_set_valign(row, GTK_ALIGN_CENTER);
+        GtkWidget *card = os_box(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_add_css_class(card, "monitor-card");
 
-        GtkWidget *metrics = os_box(GTK_ORIENTATION_VERTICAL, 2);
-        gtk_widget_set_size_request(metrics, 108, -1);
-        os_add(metrics, os_label(i ? "GPU" : "CPU", "device"));
-        a->temp_lbl[i] = os_label("--°C", "temp-readout");
+        GtkWidget *title = os_box(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_add_css_class(title, "monitor-title");
+        GtkWidget *device = os_label(i ? "GPU" : "CPU", "device");
+        gtk_widget_set_hexpand(device, TRUE);
+        os_add(title, device);
+        a->sub_lbl[i] = os_label("", "clock-readout");
+        gtk_widget_set_visible(a->sub_lbl[i], FALSE);
+        os_add(title, a->sub_lbl[i]);
+        os_add(card, title);
+
+        GtkWidget *metrics = os_box(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_widget_add_css_class(metrics, "monitor-metrics");
+        a->temp_lbl[i] = os_label("— °C", "temp-readout");
+        a->load_lbl[i] = os_label("— %", "load-readout");
+        gtk_widget_set_valign(a->load_lbl[i], GTK_ALIGN_CENTER);
         os_add(metrics, a->temp_lbl[i]);
-        a->load_lbl[i] = os_label("--% load", "load-readout");
         os_add(metrics, a->load_lbl[i]);
-        a->sub_lbl[i] = os_label("", "subtle");
-        os_add(metrics, a->sub_lbl[i]);
-        os_add(row, metrics);
+        os_add(card, metrics);
 
         a->chart[i] = gtk_drawing_area_new();
+        gtk_widget_add_css_class(a->chart[i], "plot");
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(a->chart[i]), chart_draw, &a->chart_data[i], NULL);
-        gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(a->chart[i]), 180);
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), 84);
-        gtk_widget_set_hexpand(a->chart[i], TRUE);
+        gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(a->chart[i]), 164);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), 94);
+        gtk_widget_set_vexpand(a->chart[i], TRUE);
+        const char *description = i ? "GPU temperature and load history" : "CPU temperature and load history";
         gtk_accessible_update_property(GTK_ACCESSIBLE(a->chart[i]),
-                                       GTK_ACCESSIBLE_PROPERTY_LABEL,
-                                       i ? "GPU temperature and load history" : "CPU temperature and load history", -1);
-        gtk_widget_set_tooltip_text(a->chart[i], "Last 120 samples; red: temperature, orange: load");
-        os_add(row, a->chart[i]);
+                                       GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
+        gtk_widget_set_tooltip_text(a->chart[i], "Last 120 samples; red: temperature, amber: load");
+        os_add(card, a->chart[i]);
 
-        os_add(content, row);
+        os_add(cards, card);
     }
+    os_add(content, cards);
     return a->monitor_panel_w;
 }
 
 static gboolean close_window(GtkWindow *w, gpointer data) {
     (void)w;
     App *a = data;
+    g_clear_handle_id(&a->layout_idle, g_source_remove);
     if (a->poll_timer) {
         g_source_remove(a->poll_timer);
         a->poll_timer = 0;
@@ -1361,12 +1453,13 @@ static void activate(GtkApplication *application, gpointer data) {
 
     a->window = gtk_application_window_new(application);
     gtk_window_set_title(GTK_WINDOW(a->window), "OpenSense");
-    int def_w = 1200, def_h = 820;
+    int def_w = 1100, def_h = 710;
     const char *ew = g_getenv("OPENSENSE_WIN_W");
     const char *eh = g_getenv("OPENSENSE_WIN_H");
-    if (ew && atoi(ew) >= 360) def_w = atoi(ew);
+    if (ew && atoi(ew) >= WINDOW_MIN_WIDTH) def_w = atoi(ew);
     if (eh && atoi(eh) >= 480) def_h = atoi(eh);
     gtk_window_set_default_size(GTK_WINDOW(a->window), def_w, def_h);
+    gtk_widget_set_size_request(a->window, WINDOW_MIN_WIDTH, -1);
     gtk_widget_add_css_class(a->window, "sense");
     g_signal_connect(a->window, "close-request", G_CALLBACK(close_window), a);
     g_signal_connect(a->window, "realize", G_CALLBACK(on_window_realize), a);
@@ -1380,33 +1473,46 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_window_set_child(GTK_WINDOW(a->window), a->overlay);
 
     GtkWidget *scroll = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    /* Let the window cross the stacking breakpoint in a single resize. */
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
     gtk_overlay_set_child(GTK_OVERLAY(a->overlay), scroll);
 
-    /* Center-clamped max-1280px container */
     a->main_box = os_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_top(a->main_box, 16);
     gtk_widget_set_margin_bottom(a->main_box, 16);
-    gtk_widget_set_margin_start(a->main_box, 18);
-    gtk_widget_set_margin_end(a->main_box, 18);
-    gtk_widget_set_hexpand(a->main_box, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), a->main_box);
 
-    /* Header */
-    GtkWidget *header = os_box(GTK_ORIENTATION_HORIZONTAL, 12);
-    GtkWidget *title_col = os_box(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_set_hexpand(title_col, TRUE);
-    os_add(title_col, os_label("OPENSENSE", "brand"));
+    GtkWidget *header = gtk_header_bar_new();
+    gtk_widget_add_css_class(header, "sense-header");
+    a->identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(a->identity, "identity");
+    GtkWidget *brand = os_label(NULL, "brand");
+    gtk_label_set_markup(GTK_LABEL(brand), "Open<span foreground=\"#ff6270\">Sense</span>");
+    os_add(a->identity, brand);
     a->header_subtitle = os_label("Detecting hardware…", "subtle");
-    os_add(title_col, a->header_subtitle);
-    os_add(header, title_col);
+    gtk_label_set_ellipsize(GTK_LABEL(a->header_subtitle), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(a->header_subtitle), 55);
+    os_add(a->identity, a->header_subtitle);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), a->identity);
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), os_box(GTK_ORIENTATION_HORIZONTAL, 0));
 
-    a->settings_btn = os_button("Settings", NULL);
-    gtk_accessible_update_state(GTK_ACCESSIBLE(a->settings_btn),
-                                GTK_ACCESSIBLE_STATE_EXPANDED, FALSE, -1);
+    a->settings_btn = gtk_button_new();
+    gtk_widget_add_css_class(a->settings_btn, "os-btn");
+    gtk_widget_set_valign(a->settings_btn, GTK_ALIGN_CENTER);
+    GtkWidget *settings_content = os_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_halign(settings_content, GTK_ALIGN_CENTER);
+    os_add(settings_content, gtk_image_new_from_icon_name("emblem-system-symbolic"));
+    a->settings_btn_label = os_label("Settings", NULL);
+    gtk_label_set_ellipsize(GTK_LABEL(a->settings_btn_label), PANGO_ELLIPSIZE_END);
+    os_add(settings_content, a->settings_btn_label);
+    gtk_button_set_child(GTK_BUTTON(a->settings_btn), settings_content);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(a->settings_btn), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                   "Settings", -1);
+    gtk_accessible_update_state(GTK_ACCESSIBLE(a->settings_btn), GTK_ACCESSIBLE_STATE_EXPANDED, FALSE, -1);
+    gtk_widget_set_tooltip_text(a->settings_btn, "Settings");
     g_signal_connect(a->settings_btn, "clicked", G_CALLBACK(settings_clicked), a);
-    os_add(header, a->settings_btn);
-    os_add(a->main_box, header);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), a->settings_btn);
+    gtk_window_set_titlebar(GTK_WINDOW(a->window), header);
 
     /* Relogin / driver alert banner (hidden by default unless needed) */
     a->relog_banner = os_box(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1417,24 +1523,31 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_label_set_wrap(GTK_LABEL(a->relog_label), TRUE);
     os_add(a->relog_banner, a->relog_label);
 
-    a->relog_action_btn = os_button("Driver setup", NULL);
+    GtkWidget *banner_actions = os_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_halign(banner_actions, GTK_ALIGN_END);
+    a->relog_action_btn = os_button("Driver setup", "os-compact");
     gtk_widget_set_visible(a->relog_action_btn, FALSE);
     g_signal_connect(a->relog_action_btn, "clicked", G_CALLBACK(open_driver_tab_clicked), a);
-    os_add(a->relog_banner, a->relog_action_btn);
+    os_add(banner_actions, a->relog_action_btn);
 
-    GtkWidget *dismiss_btn = os_button("Dismiss", NULL);
+    GtkWidget *dismiss_btn = os_button("Dismiss", "os-compact");
     g_signal_connect(dismiss_btn, "clicked", G_CALLBACK(dismiss_banner_clicked), a);
-    os_add(a->relog_banner, dismiss_btn);
+    os_add(banner_actions, dismiss_btn);
+    os_add(a->relog_banner, banner_actions);
     os_add(a->main_box, a->relog_banner);
 
-    /* Fan control */
-    os_add(a->main_box, build_fan_panel(a));
+    a->dashboard = gtk_grid_new();
+    gtk_grid_set_column_homogeneous(GTK_GRID(a->dashboard), TRUE);
+    gtk_grid_set_row_spacing(GTK_GRID(a->dashboard), 12);
 
-    /* Power plan beside Monitoring */
-    a->lower_box = os_box(GTK_ORIENTATION_HORIZONTAL, 12);
-    os_add(a->lower_box, build_power_panel(a));
-    os_add(a->lower_box, build_monitor_panel(a));
-    os_add(a->main_box, a->lower_box);
+    GtkWidget *controls = os_box(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_hexpand(controls, TRUE);
+    os_add(controls, build_fan_panel(a));
+    os_add(controls, build_power_panel(a));
+    gtk_grid_attach(GTK_GRID(a->dashboard), controls, 0, 0, 7, 1);
+    gtk_grid_attach(GTK_GRID(a->dashboard), build_monitor_panel(a), 7, 0, 6, 1);
+    gtk_widget_set_margin_start(a->monitor_panel_w, 12);
+    os_add(a->main_box, a->dashboard);
 
     /* Overlay Scrim + Settings Lateral Drawer (<= 440px) */
     a->scrim = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1461,6 +1574,8 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_widget_set_margin_bottom(a->toast_box, 20);
     gtk_widget_set_visible(a->toast_box, FALSE);
     a->toast_lbl = os_label("", NULL);
+    gtk_label_set_wrap(GTK_LABEL(a->toast_lbl), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(a->toast_lbl), 36);
     os_add(a->toast_box, a->toast_lbl);
     gtk_overlay_add_overlay(GTK_OVERLAY(a->overlay), a->toast_box);
 
