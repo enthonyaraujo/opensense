@@ -82,6 +82,8 @@ Install the native package with your package manager (`apt install ./opensense_*
 
 The packaged driver requires **x86-64 and Linux 6.14 or later**. The Ubuntu 24.04 package pulls in the HWE kernel and matching headers when the standard kernel is too old. Custom kernel flavors need their matching headers. If a compatible kernel was installed in the same transaction, boot it to use the new module. With Secure Boot, the system's DKMS signing key must be trusted by the firmware. OpenSense runs as a regular user and uses Polkit for hardware writes that require authorization.
 
+On the Acer Nitro ANV15-51, OpenSense registers the Nitro key (`XF86Launch1`) at the first GNOME sign-in where it is free. The shortcut appears in GNOME's custom keyboard shortcuts and can be edited or removed there.
+
 ### Manual setup from a source checkout
 
 1. Launch `opensense` as a regular user (never with `sudo`).

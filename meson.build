@@ -46,6 +46,22 @@ executable(
   install: true,
 )
 
+executable(
+  'opensense-nitro-shortcut',
+  'src/nitro-shortcut.c',
+  dependencies: gio,
+  install: true,
+  install_dir: libexecdir,
+)
+
+configure_file(
+  input: 'data/opensense-nitro-shortcut.desktop.in',
+  output: 'opensense-nitro-shortcut.desktop',
+  configuration: {'LIBEXECDIR': libexecdir},
+  install: true,
+  install_dir: prefix / get_option('sysconfdir') / 'xdg/autostart',
+)
+
 t = executable(
   'test-backend',
   'tests/backend.c',
