@@ -274,7 +274,9 @@ cmd_uninstall() {
     if command -v dkms >/dev/null 2>&1; then
         local ver
         while IFS= read -r ver; do
-            [[ -n "$ver" ]] && dkms remove "$ver" --all 2>/dev/null || true
+            if [[ -n "$ver" ]]; then
+                dkms remove "$ver" --all 2>/dev/null || true
+            fi
         done < <(dkms status 2>/dev/null | awk -F'[,:]' '/linuwu/ {gsub(/ /, "", $1); print $1}' | sort -u)
     fi
     rm -rf /usr/src/linuwu-sense-* /usr/src/linuwu_sense-*
