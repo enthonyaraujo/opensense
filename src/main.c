@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "backend.h"
+#include "chamfer.h"
 #include "driver.h"
 #include "fangauge.h"
 #include "settings.h"
@@ -173,18 +174,21 @@ static void os_add(GtkWidget *b, GtkWidget *w) {
     gtk_box_append(GTK_BOX(b), w);
 }
 
-static GtkWidget *os_panel(const char *title) {
-    GtkWidget *b = os_box(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_add_css_class(b, "panel");
-    os_add(b, os_label(title, "section"));
-    return b;
-}
-
 static GtkWidget *os_button(const char *title, const char *extra_class) {
     GtkWidget *w = gtk_button_new_with_label(title);
     gtk_widget_add_css_class(w, "os-btn");
     if (extra_class)
         gtk_widget_add_css_class(w, extra_class);
+    return w;
+}
+
+static GtkWidget *os_list_button(const char *title, gboolean toggle) {
+    GtkWidget *w = toggle ? gtk_toggle_button_new_with_label(title)
+                          : gtk_button_new_with_label(title);
+    gtk_widget_add_css_class(w, "os-list-item");
+    GtkWidget *lbl = gtk_button_get_child(GTK_BUTTON(w));
+    if (GTK_IS_LABEL(lbl))
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     return w;
 }
 
@@ -612,7 +616,7 @@ static void sync_profile_buttons(App *a) {
             g_strlcpy(a->profile_names[idx], tokens[i], sizeof(a->profile_names[idx]));
             char nice[64];
             format_profile_label(tokens[i], nice, sizeof(nice));
-            GtkWidget *btn = os_button(nice, NULL);
+            GtkWidget *btn = os_list_button(nice, FALSE);
             g_signal_connect(btn, "clicked", G_CALLBACK(on_profile_btn_clicked), a);
             a->profile_btns[idx] = btn;
             os_add(a->profile_box, btn);
@@ -1162,16 +1166,16 @@ static void setup_sleep_monitor(App *a) {
 /* --- Main UI construction --- */
 
 static GtkWidget *build_fan_panel(App *a) {
-    GtkWidget *p = os_panel("Fan control");
+    GtkWidget *p = os_chamfer_panel_new("Fan control");
+    GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(p));
     a->fan_body = os_box(GTK_ORIENTATION_HORIZONTAL, 16);
 
-    a->fan_modes_box = os_box(GTK_ORIENTATION_VERTICAL, 8);
+    a->fan_modes_box = os_box(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_size_request(a->fan_modes_box, 150, -1);
     const char *names[] = {"Auto", "Max", "Custom"};
     GCallback callbacks[] = {G_CALLBACK(auto_clicked), G_CALLBACK(max_clicked), G_CALLBACK(custom_clicked)};
     for (int i = 0; i < 3; i++) {
-        a->mode[i] = gtk_toggle_button_new_with_label(names[i]);
-        gtk_widget_add_css_class(a->mode[i], "os-btn");
+        a->mode[i] = os_list_button(names[i], TRUE);
         g_signal_connect(a->mode[i], "clicked", callbacks[i], a);
         os_add(a->fan_modes_box, a->mode[i]);
     }
@@ -1227,40 +1231,43 @@ static GtkWidget *build_fan_panel(App *a) {
         os_add(a->fan_body, col);
     }
 
-    os_add(p, a->fan_body);
+    os_add(content, a->fan_body);
     a->fan_hint = os_label("The firmware is controlling both fans.", "subtle");
     gtk_label_set_wrap(GTK_LABEL(a->fan_hint), TRUE);
-    os_add(p, a->fan_hint);
+    os_add(content, a->fan_hint);
     return p;
 }
 
 static GtkWidget *build_power_panel(App *a) {
-    a->power_panel_w = os_panel("Power plan");
+    a->power_panel_w = os_chamfer_panel_new("Power plan");
     gtk_widget_set_size_request(a->power_panel_w, 240, -1);
+    GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(a->power_panel_w));
 
-    GtkWidget *tabs = os_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *tabs = os_box(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_box_set_homogeneous(GTK_BOX(tabs), TRUE);
+    gtk_widget_add_css_class(tabs, "trap-bar");
     const char *tab_names[] = {"AC", "Battery"};
     for (int i = 0; i < 2; i++) {
-        a->power_tab[i] = gtk_toggle_button_new_with_label(tab_names[i]);
-        gtk_widget_add_css_class(a->power_tab[i], "os-btn");
+        a->power_tab[i] = os_trap_tab_new(tab_names[i]);
         gtk_widget_set_hexpand(a->power_tab[i], TRUE);
         g_signal_connect(a->power_tab[i], "clicked", G_CALLBACK(on_power_tab_clicked), a);
         os_add(tabs, a->power_tab[i]);
     }
-    os_add(a->power_panel_w, tabs);
+    os_add(content, tabs);
 
-    a->profile_box = os_box(GTK_ORIENTATION_VERTICAL, 8);
-    os_add(a->power_panel_w, a->profile_box);
+    a->profile_box = os_box(GTK_ORIENTATION_VERTICAL, 0);
+    os_add(content, a->profile_box);
 
     a->power_summary = os_label("Reading power state…", "subtle");
     gtk_label_set_wrap(GTK_LABEL(a->power_summary), TRUE);
-    os_add(a->power_panel_w, a->power_summary);
+    os_add(content, a->power_summary);
     return a->power_panel_w;
 }
 
 static GtkWidget *build_monitor_panel(App *a) {
-    a->monitor_panel_w = os_panel("Monitoring");
+    a->monitor_panel_w = os_chamfer_panel_new("Monitoring");
     gtk_widget_set_hexpand(a->monitor_panel_w, TRUE);
+    GtkWidget *content = os_chamfer_panel_get_content(OS_CHAMFER_PANEL(a->monitor_panel_w));
 
     for (int i = 0; i < 2; i++) {
         a->chart_data[i] = (ChartData){.app = a, .index = i};
@@ -1290,7 +1297,7 @@ static GtkWidget *build_monitor_panel(App *a) {
         gtk_widget_set_tooltip_text(a->chart[i], "Last 120 samples; red: temperature, orange: load");
         os_add(row, a->chart[i]);
 
-        os_add(a->monitor_panel_w, row);
+        os_add(content, row);
     }
     return a->monitor_panel_w;
 }
@@ -1340,10 +1347,11 @@ static void activate(GtkApplication *application, gpointer data) {
     }
 
     GtkCssProvider *cssp = gtk_css_provider_new();
+    g_autofree char *full_css = g_strconcat(OPENSENSE_CSS_1, OPENSENSE_CSS_2, NULL);
 #if GTK_CHECK_VERSION(4, 12, 0)
-    gtk_css_provider_load_from_string(cssp, OPENSENSE_CSS);
+    gtk_css_provider_load_from_string(cssp, full_css);
 #else
-    gtk_css_provider_load_from_data(cssp, OPENSENSE_CSS, -1);
+    gtk_css_provider_load_from_data(cssp, full_css, -1);
 #endif
     gtk_style_context_add_provider_for_display(gdk_display_get_default(),
                                                GTK_STYLE_PROVIDER(cssp),

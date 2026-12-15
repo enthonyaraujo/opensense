@@ -33,7 +33,7 @@ backend = static_library(
 
 executable(
   'opensense',
-  ['src/main.c', 'src/settings.c', 'src/fangauge.c'],
+  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c'],
   c_args: c_args,
   link_with: backend,
   dependencies: [gtk, gio, math, dl],
