@@ -14,6 +14,7 @@ math = cc.find_library('m')
 dl = cc.find_library('dl', required: false)
 
 prefix = get_option('prefix')
+bindir = prefix / get_option('bindir')
 libexecdir = prefix / get_option('libexecdir')
 datadir = prefix / get_option('datadir')
 helper_install_path = libexecdir / 'opensense-helper'
@@ -27,7 +28,7 @@ backend = static_library(
   'sense',
   ['src/backend.c', 'src/driver.c'],
   c_args: c_args,
-  dependencies: [glib, dl],
+  dependencies: [glib, gio, dl],
 )
 
 executable(
@@ -44,7 +45,7 @@ t = executable(
   'tests/backend.c',
   include_directories: include_directories('src'),
   link_with: backend,
-  dependencies: [glib, dl],
+  dependencies: [glib, gio, dl],
 )
 test('backend', t)
 
@@ -62,6 +63,14 @@ configure_file(
   configuration: policy_conf,
   install: true,
   install_dir: get_option('datadir') / 'polkit-1/actions',
+)
+
+configure_file(
+  input: 'data/opensense-power.service.in',
+  output: 'opensense-power.service',
+  configuration: {'BINDIR': bindir},
+  install: true,
+  install_dir: prefix / 'lib/systemd/user',
 )
 
 install_data(

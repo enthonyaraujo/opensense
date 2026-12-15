@@ -3,6 +3,8 @@
 #include "driver.h"
 #include "backend.h"
 
+#include <gio/gio.h>
+
 #include <errno.h>
 #include <grp.h>
 #include <pwd.h>
@@ -774,4 +776,71 @@ gboolean driver_gnome_hotkey_set_bound(gboolean enable, GError **error) {
                   g_spawn_check_wait_status(status, error);
     g_string_free(arr, TRUE);
     return ok;
+}
+
+static void ensure_daemon_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable) {
+    (void)source; (void)task_data; (void)cancellable;
+    if (is_mock_root()) {
+        g_task_return_boolean(task, TRUE);
+        return;
+    }
+
+    g_autofree char *sctl = g_find_program_in_path("systemctl");
+    if (!sctl) {
+        g_task_return_boolean(task, FALSE);
+        return;
+    }
+
+    /* Resolve current executable so daemon works whether installed or run from build/ */
+    char exe_buf[512] = {0};
+    ssize_t n = readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+    g_autofree char *exe = (n > 0) ? g_strdup(exe_buf) : g_find_program_in_path("opensense");
+    if (!exe || !g_file_test(exe, G_FILE_TEST_IS_EXECUTABLE)) {
+        g_task_return_boolean(task, FALSE);
+        return;
+    }
+
+    const char *cfg = g_get_user_config_dir();
+    g_autofree char *unit_dir = g_build_filename(cfg, "systemd", "user", NULL);
+    g_autofree char *unit_path = g_build_filename(unit_dir, "opensense-power.service", NULL);
+    const char *sys_unit = "/usr/lib/systemd/user/opensense-power.service";
+
+    /* Write user unit if system unit isn't installed or if running a local build */
+    if (!g_file_test(sys_unit, G_FILE_TEST_EXISTS) || strstr(exe, "/build/")) {
+        if (g_mkdir_with_parents(unit_dir, 0755) == 0) {
+            g_autofree char *unit_content = g_strdup_printf(
+                "[Unit]\n"
+                "Description=OpenSense AC/Battery Power Plan Switcher\n"
+                "After=graphical-session.target\n\n"
+                "[Service]\n"
+                "Type=simple\n"
+                "ExecStart=%s --power-daemon\n"
+                "Restart=on-failure\n"
+                "RestartSec=5\n\n"
+                "[Install]\n"
+                "WantedBy=default.target\n",
+                exe);
+            g_autofree char *existing = NULL;
+            g_file_get_contents(unit_path, &existing, NULL, NULL);
+            if (g_strcmp0(existing, unit_content) != 0)
+                g_file_set_contents(unit_path, unit_content, -1, NULL);
+        }
+    }
+
+    int st = 0;
+    char *reload_argv[] = {sctl, "--user", "daemon-reload", NULL};
+    g_spawn_sync(NULL, reload_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                 NULL, NULL, NULL, NULL, &st, NULL);
+
+    char *enable_argv[] = {sctl, "--user", "enable", "--now", "opensense-power.service", NULL};
+    g_spawn_sync(NULL, enable_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                 NULL, NULL, NULL, NULL, &st, NULL);
+
+    g_task_return_boolean(task, TRUE);
+}
+
+void driver_ensure_user_power_daemon_async(void) {
+    GTask *task = g_task_new(NULL, NULL, NULL, NULL);
+    g_task_run_in_thread(task, ensure_daemon_thread);
+    g_object_unref(task);
 }

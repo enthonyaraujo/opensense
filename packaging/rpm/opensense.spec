@@ -52,6 +52,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %{_datadir}/icons/hicolor/scalable/apps/io.github.enthonyaraujo.opensense.svg
 %{_datadir}/metainfo/io.github.enthonyaraujo.opensense.metainfo.xml
 %{_datadir}/polkit-1/actions/io.github.enthonyaraujo.opensense.policy
+%{_prefix}/lib/systemd/user/opensense-power.service
 
 %changelog
 * Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-1

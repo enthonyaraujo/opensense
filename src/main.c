@@ -2,6 +2,7 @@
 
 #include <gtk/gtk.h>
 #include <gio/gio.h>
+#include <glib-unix.h>
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
@@ -67,10 +68,18 @@ struct App {
     /* Power plan & Monitoring */
     GtkWidget *lower_box;
     GtkWidget *power_panel_w;
+    GtkWidget *power_tab[2]; /* 0=AC, 1=Battery */
     GtkWidget *profile_box;
     GtkWidget *profile_btns[MAX_PROFILE_BTNS];
     char profile_names[MAX_PROFILE_BTNS][64];
     int profile_count;
+    int power_tab_selected; /* 0=AC, 1=Battery */
+    int last_ac;            /* -1=uninitialized, 0=Battery, 1=AC */
+    gboolean power_tab_initialized;
+    char saved_plan_ac[64];
+    char saved_plan_bat[64];
+    char last_choices_for_tab[256];
+    int last_built_tab;
     GtkWidget *power_summary;
 
     GtkWidget *monitor_panel_w;
@@ -118,6 +127,7 @@ static void trigger_poll_async(App *a);
 static void trigger_diag_async(App *a);
 static void on_settings_hardware_changed(gpointer data);
 static gboolean capture_drawer_delayed_cb(gpointer data);
+static void sync_profile_buttons(App *a);
 
 /* --- Screenshot helper (optional env-gated) --- */
 
@@ -324,12 +334,7 @@ static void set_controls_busy(App *a, gboolean busy) {
         gtk_widget_set_sensitive(a->auto_chk[i], can_fan);
         gtk_widget_set_sensitive(a->sliders[i], can_fan && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->auto_chk[i])));
     }
-    for (int i = 0; i < a->profile_count; i++) {
-        gboolean can_prof = !busy &&
-                            (a->sample.profile_writable || (a->sample.profile_available && sense_polkit_available())) &&
-                            sense_profile_allowed_on_power(a->profile_names[i], a->sample.ac);
-        gtk_widget_set_sensitive(a->profile_btns[i], can_prof);
-    }
+    sync_profile_buttons(a);
 }
 
 static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
@@ -356,6 +361,12 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
                     show_toast(t, a);
                 }
             } else {
+                gboolean is_ac = (a->sample.ac != 0);
+                if (sense_save_power_plan(is_ac, job->profile, NULL)) {
+                    g_strlcpy(is_ac ? a->saved_plan_ac : a->saved_plan_bat,
+                              job->profile, sizeof(a->saved_plan_ac));
+                    driver_ensure_user_power_daemon_async();
+                }
                 char nice[64];
                 format_profile_label(job->profile, nice, sizeof(nice));
                 g_autofree char *t = g_strdup_printf("Profile: %s", nice);
@@ -516,7 +527,22 @@ static void on_slider_released(GtkGestureClick *g, int n_press, double x, double
         apply_current_custom_fans(a);
 }
 
-/* --- Power profile 1-click --- */
+/* --- Power profile 1-click + AC/Battery tabs --- */
+
+static gboolean tab_matches_current_power(const App *a, int tab) {
+    if (a->sample.ac == 0)
+        return tab == 1;
+    if (a->sample.ac == 1)
+        return tab == 0;
+    return tab == 0;
+}
+
+static void on_power_tab_clicked(GtkButton *btn, gpointer data) {
+    App *a = data;
+    int clicked = (GTK_WIDGET(btn) == a->power_tab[1]) ? 1 : 0;
+    a->power_tab_selected = clicked;
+    sync_profile_buttons(a);
+}
 
 static void on_profile_btn_clicked(GtkButton *btn, gpointer data) {
     App *a = data;
@@ -524,11 +550,32 @@ static void on_profile_btn_clicked(GtkButton *btn, gpointer data) {
         return;
     for (int i = 0; i < a->profile_count; i++) {
         if (GTK_WIDGET(btn) == a->profile_btns[i]) {
-            HwOpJob *job = g_new0(HwOpJob, 1);
-            job->app = a;
-            job->kind = HW_OP_PROFILE;
-            g_strlcpy(job->profile, a->profile_names[i], sizeof(job->profile));
-            run_hw_op(a, job);
+            const char *chosen = a->profile_names[i];
+            gboolean is_ac_tab = (a->power_tab_selected == 0);
+            if (tab_matches_current_power(a, a->power_tab_selected)) {
+                HwOpJob *job = g_new0(HwOpJob, 1);
+                job->app = a;
+                job->kind = HW_OP_PROFILE;
+                g_strlcpy(job->profile, chosen, sizeof(job->profile));
+                run_hw_op(a, job);
+            } else {
+                /* Inactive power source tab: save preference without applying now */
+                GError *err = NULL;
+                if (sense_save_power_plan(is_ac_tab, chosen, &err)) {
+                    g_strlcpy(is_ac_tab ? a->saved_plan_ac : a->saved_plan_bat,
+                              chosen, sizeof(a->saved_plan_ac));
+                    driver_ensure_user_power_daemon_async();
+                    sync_profile_buttons(a);
+                    char nice[64];
+                    format_profile_label(chosen, nice, sizeof(nice));
+                    g_autofree char *t = g_strdup_printf("%s plan saved: %s",
+                                                         is_ac_tab ? "AC" : "Battery", nice);
+                    show_toast(t, a);
+                } else {
+                    show_toast(err ? err->message : "Failed to save power plan.", a);
+                }
+                g_clear_error(&err);
+            }
             break;
         }
     }
@@ -537,8 +584,18 @@ static void on_profile_btn_clicked(GtkButton *btn, gpointer data) {
 static void sync_profile_buttons(App *a) {
     const SenseSample *s = &a->sample;
 
-    if (strcmp(a->choices, s->choices) != 0) {
-        g_strlcpy(a->choices, s->choices, sizeof(a->choices));
+    for (int t = 0; t < 2; t++) {
+        gboolean active = (a->power_tab_selected == t);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->power_tab[t]), active);
+        if (active) gtk_widget_add_css_class(a->power_tab[t], "on");
+        else gtk_widget_remove_css_class(a->power_tab[t], "on");
+    }
+
+    int tab_ac_flag = (a->power_tab_selected == 0) ? 1 : 0;
+    if (strcmp(a->last_choices_for_tab, s->choices) != 0 || a->last_built_tab != a->power_tab_selected) {
+        g_strlcpy(a->last_choices_for_tab, s->choices, sizeof(a->last_choices_for_tab));
+        a->last_built_tab = a->power_tab_selected;
+
         GtkWidget *child;
         while ((child = gtk_widget_get_first_child(a->profile_box)) != NULL)
             gtk_box_remove(GTK_BOX(a->profile_box), child);
@@ -547,6 +604,9 @@ static void sync_profile_buttons(App *a) {
         g_auto(GStrv) tokens = g_strsplit_set(s->choices, " \t\n", -1);
         for (int i = 0; tokens[i] && a->profile_count < MAX_PROFILE_BTNS; i++) {
             if (!*tokens[i])
+                continue;
+            /* List ONLY profiles the driver accepts on this tab's power source */
+            if (!sense_profile_allowed_on_power(tokens[i], tab_ac_flag))
                 continue;
             int idx = a->profile_count++;
             g_strlcpy(a->profile_names[idx], tokens[i], sizeof(a->profile_names[idx]));
@@ -565,19 +625,29 @@ static void sync_profile_buttons(App *a) {
         }
     }
 
+    gboolean is_live_tab = tab_matches_current_power(a, a->power_tab_selected);
+    const char *saved_for_tab = (a->power_tab_selected == 0) ? a->saved_plan_ac : a->saved_plan_bat;
+    const char *highlight = is_live_tab ? s->profile : saved_for_tab;
     gboolean polkit = sense_polkit_available();
+    gboolean writable = s->profile_writable || (s->profile_available && polkit);
+
     for (int i = 0; i < a->profile_count; i++) {
-        gboolean active = !g_strcmp0(a->profile_names[i], s->profile);
+        gboolean active = (*highlight != '\0' && !g_strcmp0(a->profile_names[i], highlight));
         if (active) gtk_widget_add_css_class(a->profile_btns[i], "on");
         else gtk_widget_remove_css_class(a->profile_btns[i], "on");
 
-        gboolean allowed = sense_profile_allowed_on_power(a->profile_names[i], s->ac);
-        gboolean writable = s->profile_writable || (s->profile_available && polkit);
-        gtk_widget_set_sensitive(a->profile_btns[i], !a->op_in_flight && writable && allowed);
-        if (!allowed && s->ac == 0)
-            gtk_widget_set_tooltip_text(a->profile_btns[i], "Requires AC power");
-        else
-            gtk_widget_set_tooltip_text(a->profile_btns[i], NULL);
+        if (is_live_tab) {
+            gboolean allowed = sense_profile_allowed_on_power(a->profile_names[i], s->ac);
+            gtk_widget_set_sensitive(a->profile_btns[i], !a->op_in_flight && writable && allowed);
+            gtk_widget_set_tooltip_text(a->profile_btns[i], (!allowed && s->ac == 0) ? "Requires AC power" : NULL);
+        } else {
+            /* Inactive source tab: always allow picking/saving preference when profile feature exists */
+            gtk_widget_set_sensitive(a->profile_btns[i], !a->op_in_flight && s->profile_available);
+            gtk_widget_set_tooltip_text(a->profile_btns[i],
+                                        a->power_tab_selected == 0
+                                            ? "Save preference for AC (applied when plugged in)"
+                                            : "Save preference for Battery (applied when unplugged)");
+        }
     }
 }
 
@@ -747,6 +817,30 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     sync_profile_buttons(a);
     settings_drawer_update_sample(a->drawer, s);
 
+    /* Open on the current power source's tab; auto-apply saved profile when AC/Battery changes */
+    if (s->ac == 0 || s->ac == 1) {
+        if (!a->power_tab_initialized) {
+            a->power_tab_initialized = TRUE;
+            a->last_ac = s->ac;
+            a->power_tab_selected = (s->ac == 0) ? 1 : 0;
+            sync_profile_buttons(a);
+        } else if (a->last_ac != -1 && s->ac != a->last_ac) {
+            a->last_ac = s->ac;
+            a->power_tab_selected = (s->ac == 0) ? 1 : 0;
+            sync_profile_buttons(a);
+            const char *target = (s->ac == 1) ? a->saved_plan_ac : a->saved_plan_bat;
+            if (*target && s->profile_available &&
+                sense_profile_allowed_on_power(target, s->ac) &&
+                g_strcmp0(s->profile, target) != 0 && !a->op_in_flight) {
+                HwOpJob *job = g_new0(HwOpJob, 1);
+                job->app = a;
+                job->kind = HW_OP_PROFILE;
+                g_strlcpy(job->profile, target, sizeof(job->profile));
+                run_hw_op(a, job);
+            }
+        }
+    }
+
     /* Optional automated screenshot hook */
     const char *cap_main = g_getenv("OPENSENSE_CAPTURE_MAIN");
     const char *cap_set = g_getenv("OPENSENSE_CAPTURE_SETTINGS");
@@ -758,7 +852,12 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
             gtk_widget_set_visible(a->scrim, TRUE);
             g_timeout_add(450, capture_drawer_delayed_cb, a);
         } else if (cap_main && *cap_main) {
-            if (g_getenv("OPENSENSE_CAPTURE_CUSTOM")) {
+            const char *ptab = g_getenv("OPENSENSE_CAPTURE_POWER_TAB");
+            if (ptab && !strcmp(ptab, "battery")) {
+                a->power_tab_selected = 1;
+                sync_profile_buttons(a);
+                g_timeout_add(150, capture_drawer_delayed_cb, a);
+            } else if (g_getenv("OPENSENSE_CAPTURE_CUSTOM")) {
                 custom_clicked(NULL, a);
                 g_timeout_add(400, capture_drawer_delayed_cb, a);
             } else {
@@ -1139,6 +1238,17 @@ static GtkWidget *build_power_panel(App *a) {
     a->power_panel_w = os_panel("Power plan");
     gtk_widget_set_size_request(a->power_panel_w, 240, -1);
 
+    GtkWidget *tabs = os_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    const char *tab_names[] = {"AC", "Battery"};
+    for (int i = 0; i < 2; i++) {
+        a->power_tab[i] = gtk_toggle_button_new_with_label(tab_names[i]);
+        gtk_widget_add_css_class(a->power_tab[i], "os-btn");
+        gtk_widget_set_hexpand(a->power_tab[i], TRUE);
+        g_signal_connect(a->power_tab[i], "clicked", G_CALLBACK(on_power_tab_clicked), a);
+        os_add(tabs, a->power_tab[i]);
+    }
+    os_add(a->power_panel_w, tabs);
+
     a->profile_box = os_box(GTK_ORIENTATION_VERTICAL, 8);
     os_add(a->power_panel_w, a->profile_box);
 
@@ -1242,7 +1352,7 @@ static void activate(GtkApplication *application, gpointer data) {
 
     a->window = gtk_application_window_new(application);
     gtk_window_set_title(GTK_WINDOW(a->window), "OpenSense");
-    int def_w = 1200, def_h = 770;
+    int def_w = 1200, def_h = 820;
     const char *ew = g_getenv("OPENSENSE_WIN_W");
     const char *eh = g_getenv("OPENSENSE_WIN_H");
     if (ew && atoi(ew) >= 360) def_w = atoi(ew);
@@ -1346,6 +1456,13 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_overlay_add_overlay(GTK_OVERLAY(a->overlay), a->toast_box);
 
     a->choices[0] = '\0';
+    a->last_choices_for_tab[0] = '\0';
+    a->last_built_tab = -1;
+    a->last_ac = -1;
+    a->power_tab_initialized = FALSE;
+    a->power_tab_selected = 0;
+    sense_load_power_plans(a->saved_plan_ac, sizeof(a->saved_plan_ac),
+                           a->saved_plan_bat, sizeof(a->saved_plan_bat));
     a->head = 0;
     a->count = 0;
     a->sliders_initialized = FALSE;
@@ -1361,10 +1478,131 @@ static void activate(GtkApplication *application, gpointer data) {
     a->poll_timer = g_timeout_add_seconds(1, poll_timer_cb, a);
 }
 
+/* --- Lightweight background AC/Battery daemon (--power-daemon) --- */
+
+typedef struct {
+    GMainLoop *loop;
+    int last_ac;
+    guint debounce_id;
+} PowerDaemon;
+
+static void daemon_apply_for_current_power(PowerDaemon *pd, gboolean force_check) {
+    int ac = sense_read_ac_online();
+    if (ac != 0 && ac != 1)
+        return;
+    if (!force_check && ac == pd->last_ac)
+        return;
+    pd->last_ac = ac;
+
+    char ac_prof[64], bat_prof[64];
+    sense_load_power_plans(ac_prof, sizeof(ac_prof), bat_prof, sizeof(bat_prof));
+    const char *target = (ac == 1) ? ac_prof : bat_prof;
+    if (!*target || !sense_profile_allowed_on_power(target, ac))
+        return;
+
+    /* Check current profile and writability directly (never spawn pkexec from background daemon) */
+    char prof_path[512], choices_path[512];
+    if (!sense_find_platform_profile(prof_path, sizeof(prof_path),
+                                     choices_path, sizeof(choices_path), NULL)) {
+        return;
+    }
+    if (access(prof_path, W_OK) != 0)
+        return;
+
+    g_autofree char *cur = NULL;
+    if (g_file_get_contents(prof_path, &cur, NULL, NULL) && cur)
+        g_strstrip(cur);
+    if (g_strcmp0(cur, target) == 0)
+        return;
+
+    sense_set_profile(target, NULL);
+}
+
+static gboolean daemon_debounce_cb(gpointer data) {
+    PowerDaemon *pd = data;
+    pd->debounce_id = 0;
+    daemon_apply_for_current_power(pd, FALSE);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_upower_props_changed(GDBusConnection *conn, const gchar *sender,
+                                    const gchar *path, const gchar *iface,
+                                    const gchar *signal_name, GVariant *params,
+                                    gpointer data) {
+    (void)conn; (void)sender; (void)path; (void)iface; (void)signal_name; (void)params;
+    PowerDaemon *pd = data;
+    if (pd->debounce_id)
+        g_source_remove(pd->debounce_id);
+    pd->debounce_id = g_timeout_add(250, daemon_debounce_cb, pd);
+}
+
+static void on_daemon_sleep(GDBusConnection *conn, const gchar *sender,
+                            const gchar *path, const gchar *iface,
+                            const gchar *signal_name, GVariant *params,
+                            gpointer data) {
+    (void)conn; (void)sender; (void)path; (void)iface; (void)signal_name;
+    PowerDaemon *pd = data;
+    gboolean going_to_sleep = FALSE;
+    g_variant_get(params, "(b)", &going_to_sleep);
+    if (!going_to_sleep)
+        daemon_apply_for_current_power(pd, TRUE);
+}
+
+static gboolean on_daemon_term(gpointer data) {
+    g_main_loop_quit((GMainLoop *)data);
+    return G_SOURCE_CONTINUE;
+}
+
+static int run_power_daemon(void) {
+    GError *err = NULL;
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, &err);
+    if (!bus) {
+        g_printerr("opensense --power-daemon: cannot connect to system D-Bus: %s\n",
+                   err ? err->message : "unknown error");
+        g_clear_error(&err);
+        return 1;
+    }
+
+    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .last_ac = -1, .debounce_id = 0};
+
+    /* Initial sync at login/service start only if user previously saved a plan */
+    daemon_apply_for_current_power(&pd, TRUE);
+
+    guint sub_upower = g_dbus_connection_signal_subscribe(
+        bus, "org.freedesktop.UPower", "org.freedesktop.DBus.Properties",
+        "PropertiesChanged", NULL, NULL,
+        G_DBUS_SIGNAL_FLAGS_NONE, on_upower_props_changed, &pd, NULL);
+
+    guint sub_sleep = g_dbus_connection_signal_subscribe(
+        bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+        "PrepareForSleep", "/org/freedesktop/login1", NULL,
+        G_DBUS_SIGNAL_FLAGS_NONE, on_daemon_sleep, &pd, NULL);
+
+    guint sig_term = g_unix_signal_add(SIGTERM, on_daemon_term, pd.loop);
+    guint sig_int = g_unix_signal_add(SIGINT, on_daemon_term, pd.loop);
+
+    g_main_loop_run(pd.loop);
+
+    g_source_remove(sig_term);
+    g_source_remove(sig_int);
+    if (pd.debounce_id)
+        g_source_remove(pd.debounce_id);
+    g_dbus_connection_signal_unsubscribe(bus, sub_upower);
+    g_dbus_connection_signal_unsubscribe(bus, sub_sleep);
+    g_object_unref(bus);
+    g_main_loop_unref(pd.loop);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (geteuid() == 0) {
         g_printerr("Run OpenSense as a regular user, not root.\n");
         return 1;
+    }
+
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--power-daemon"))
+            return run_power_daemon();
     }
 
     App a = {0};

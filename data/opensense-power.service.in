@@ -1,0 +1,12 @@
+[Unit]
+Description=OpenSense AC/Battery Power Plan Switcher
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/opensense --power-daemon
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -428,7 +428,7 @@ gboolean sense_set_fans(int cpu, int gpu, GError **error) {
     return TRUE;
 }
 
-static int read_ac_online(void) {
+int sense_read_ac_online(void) {
     g_autofree char *ps_dir = sys_path("/sys/class/power_supply");
     GDir *dir = g_dir_open(ps_dir, 0, NULL);
     if (!dir)
@@ -451,6 +451,63 @@ static int read_ac_online(void) {
     return ac;
 }
 
+static char *power_plans_config_path(void) {
+    const char *override = g_getenv("OPENSENSE_CONFIG_DIR");
+    const char *base = (override && *override) ? override : g_get_user_config_dir();
+    return g_build_filename(base, "opensense", "power_plans.ini", NULL);
+}
+
+void sense_load_power_plans(char *ac_profile, size_t ac_sz,
+                            char *battery_profile, size_t bat_sz) {
+    if (ac_profile && ac_sz > 0)
+        ac_profile[0] = '\0';
+    if (battery_profile && bat_sz > 0)
+        battery_profile[0] = '\0';
+
+    g_autofree char *path = power_plans_config_path();
+    GKeyFile *kf = g_key_file_new();
+    if (g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL)) {
+        if (ac_profile && ac_sz > 0) {
+            g_autofree char *v = g_key_file_get_string(kf, "power_plans", "ac", NULL);
+            if (v)
+                g_strlcpy(ac_profile, g_strstrip(v), ac_sz);
+        }
+        if (battery_profile && bat_sz > 0) {
+            g_autofree char *v = g_key_file_get_string(kf, "power_plans", "battery", NULL);
+            if (v)
+                g_strlcpy(battery_profile, g_strstrip(v), bat_sz);
+        }
+    }
+    g_key_file_free(kf);
+}
+
+gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **error) {
+    if (!profile || !*profile) {
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Invalid profile name.");
+        return FALSE;
+    }
+    if (!is_ac && !sense_profile_allowed_on_power(profile, 0)) {
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
+                            "Selected profile is not supported on battery.");
+        return FALSE;
+    }
+
+    g_autofree char *path = power_plans_config_path();
+    g_autofree char *dir = g_path_get_dirname(path);
+    if (g_mkdir_with_parents(dir, 0755) != 0) {
+        g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
+                    "Failed to create config directory: %s", g_strerror(errno));
+        return FALSE;
+    }
+
+    GKeyFile *kf = g_key_file_new();
+    g_key_file_load_from_file(kf, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_string(kf, "power_plans", is_ac ? "ac" : "battery", profile);
+    gboolean ok = g_key_file_save_to_file(kf, path, error);
+    g_key_file_free(kf);
+    return ok;
+}
+
 gboolean sense_set_profile(const char *profile, GError **error) {
     char prof_path[512], choices_path[512];
     if (!sense_find_platform_profile(prof_path, sizeof(prof_path),
@@ -468,7 +525,7 @@ gboolean sense_set_profile(const char *profile, GError **error) {
         return FALSE;
     }
 
-    int ac = read_ac_online();
+    int ac = sense_read_ac_online();
     if (!sense_profile_allowed_on_power(profile, ac)) {
         g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
                     "Profile '%s' requires AC power (on battery only low-power and balanced are supported).",
@@ -563,7 +620,7 @@ gboolean sense_set_battery_calibration(gboolean start, gboolean confirmed, GErro
                             "Battery calibration requires explicit user confirmation.");
         return FALSE;
     }
-    if (start && read_ac_online() == 0) {
+    if (start && sense_read_ac_online() == 0) {
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
                             "Connect AC power before starting battery calibration.");
         return FALSE;

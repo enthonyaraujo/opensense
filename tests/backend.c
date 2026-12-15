@@ -301,6 +301,31 @@ static void test_writes_validation_and_permissions(void) {
     g_assert_true(sense_set_per_zone_rgb(&pz, &err));
     g_assert_no_error(err);
 
+    /* Persistent AC/Battery power plans & per-source filtering */
+    g_autofree char *cfg_dir = g_build_filename(root, "cfg", NULL);
+    g_setenv("OPENSENSE_CONFIG_DIR", cfg_dir, TRUE);
+    char ac_p[64], bat_p[64];
+    sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
+    g_assert_cmpstr(ac_p, ==, "");
+    g_assert_cmpstr(bat_p, ==, "");
+
+    g_assert_true(sense_save_power_plan(TRUE, "balanced-performance", &err));
+    g_assert_no_error(err);
+    /* Battery rejects performance / quiet / balanced-performance */
+    g_assert_false(sense_save_power_plan(FALSE, "balanced-performance", &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+    g_assert_false(sense_save_power_plan(FALSE, "quiet", &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+    g_assert_true(sense_save_power_plan(FALSE, "low-power", &err));
+    g_assert_no_error(err);
+
+    sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
+    g_assert_cmpstr(ac_p, ==, "balanced-performance");
+    g_assert_cmpstr(bat_p, ==, "low-power");
+    g_unsetenv("OPENSENSE_CONFIG_DIR");
+
     /* Read-only permission rejection */
     g_autofree char *fan_file = g_strconcat(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", NULL);
     g_assert_cmpint(g_chmod(fan_file, 0444), ==, 0);

@@ -88,3 +88,6 @@ gboolean driver_run_action(DriverAction action,
 gboolean driver_gnome_hotkey_supported(void);
 gboolean driver_gnome_hotkey_is_bound(void);
 gboolean driver_gnome_hotkey_set_bound(gboolean enable, GError **error);
+
+/* Lightweight background AC/Battery power-plan daemon (systemd --user) */
+void driver_ensure_user_power_daemon_async(void);
