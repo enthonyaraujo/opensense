@@ -16,7 +16,7 @@
 
 #define HISTORY 120
 #define WINDOW_WIDTH 1100
-#define WINDOW_HEIGHT 740
+#define WINDOW_HEIGHT 700
 #define NARROW_BREAKPOINT 700
 #define COMPACT_BREAKPOINT 520
 #define DASHBOARD_MARGIN 22
@@ -739,23 +739,14 @@ static void update_header_and_banner(App *a) {
     gtk_label_set_text(GTK_LABEL(a->header_subtitle), sub);
     gtk_widget_set_tooltip_text(a->header_subtitle, sub);
 
-    /* Relogin or missing-driver banner (shown only when needed, dismissible) */
-    if (!a->banner_dismissed && a->diag_ready) {
-        if (a->diag.state == DRIVER_STATE_NEEDS_RELOGIN) {
-            gtk_label_set_text(GTK_LABEL(a->relog_label),
-                               "Log out and back in to change settings without a password.");
-            gtk_widget_set_visible(a->relog_action_btn, FALSE);
-            gtk_widget_set_visible(a->relog_banner, TRUE);
-        } else if (!s->driver && a->diag.is_acer_hardware) {
-            gtk_label_set_text(GTK_LABEL(a->relog_label), a->diag.summary);
-            gtk_widget_set_visible(a->relog_action_btn, TRUE);
-            gtk_widget_set_visible(a->relog_banner, TRUE);
-        } else {
-            gtk_widget_set_visible(a->relog_banner, FALSE);
-        }
-    } else {
-        gtk_widget_set_visible(a->relog_banner, FALSE);
-    }
+    /* Keep driver setup discoverable when the module is missing. */
+    gboolean show_driver_setup = !a->banner_dismissed && a->diag_ready &&
+                                 !s->driver && a->diag.is_acer_hardware &&
+                                 a->diag.state != DRIVER_STATE_NEEDS_RELOGIN;
+    if (show_driver_setup)
+        gtk_label_set_text(GTK_LABEL(a->relog_label), a->diag.summary);
+    gtk_widget_set_visible(a->relog_action_btn, show_driver_setup);
+    gtk_widget_set_visible(a->relog_banner, show_driver_setup);
 }
 
 static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
