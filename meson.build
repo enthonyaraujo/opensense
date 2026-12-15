@@ -7,7 +7,7 @@ project(
   default_options: ['c_std=c17', 'warning_level=3'],
 )
 
-gtk = dependency('gtk4', version: '>=4.8')
+gtk = dependency('gtk4', version: '>=4.8').as_system('system')
 glib = dependency('glib-2.0')
 gio = dependency('gio-2.0')
 cc = meson.get_compiler('c')
