@@ -1281,11 +1281,11 @@ static GtkWidget *build_fan_panel(App *a) {
         g_signal_connect(click, "pressed", G_CALLBACK(on_slider_pressed), &a->fan_state[i]);
         g_signal_connect(click, "released", G_CALLBACK(on_slider_released), &a->fan_state[i]);
         gtk_widget_add_controller(a->sliders[i], GTK_EVENT_CONTROLLER(click));
-        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->sliders[i], 0, 1, 2, 1);
+        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->sliders[i], 1, 0, 1, 1);
 
         a->pct_lbl[i] = os_label("70%", "pct-readout");
         gtk_label_set_xalign(GTK_LABEL(a->pct_lbl[i]), 1.0);
-        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->pct_lbl[i], 1, 0, 1, 1);
+        gtk_grid_attach(GTK_GRID(a->custom_box[i]), a->pct_lbl[i], 2, 0, 1, 1);
 
         os_add(col, a->custom_box[i]);
         os_add(gauges, col);
@@ -1478,7 +1478,8 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_widget_set_margin_end(a->main_box, DASHBOARD_MARGIN);
     gtk_widget_set_valign(a->main_box, GTK_ALIGN_START);
     GtkWidget *viewport = gtk_viewport_new(NULL, NULL);
-    gtk_scrollable_set_vscroll_policy(GTK_SCROLLABLE(viewport), GTK_SCROLL_NATURAL);
+    /* Fit flexible widgets before the dashboard needs vertical scrolling. */
+    gtk_scrollable_set_vscroll_policy(GTK_SCROLLABLE(viewport), GTK_SCROLL_MINIMUM);
     gtk_viewport_set_child(GTK_VIEWPORT(viewport), a->main_box);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), viewport);
 
