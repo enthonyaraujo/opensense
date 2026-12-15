@@ -1,1 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="18" fill="#141418"/><circle cx="64" cy="64" r="43" fill="none" stroke="#df363d" stroke-width="6"/><g fill="#d3d3d6"><path d="M64 26Q98 27 76 56L65 58Z"/><path d="M102 64Q101 98 72 76L70 65Z"/><path d="M64 102Q30 101 52 72L63 70Z"/><path d="M26 64Q27 30 56 52L58 63Z"/></g><circle cx="64" cy="64" r="10" fill="#df363d"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+
+    <linearGradient id="bg-face" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2a2d30" />
+      <stop offset="50%" stop-color="#1c1e21" />
+      <stop offset="100%" stop-color="#111315" />
+    </linearGradient>
+
+    <linearGradient id="bevel-top" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4b4f55" />
+      <stop offset="100%" stop-color="#25282c" />
+    </linearGradient>
+
+    <linearGradient id="bevel-bottom" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1b1d20" />
+      <stop offset="100%" stop-color="#090a0b" />
+    </linearGradient>
+
+    <linearGradient id="bevel-side-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3c4046" />
+      <stop offset="100%" stop-color="#1e2024" />
+    </linearGradient>
+
+    <linearGradient id="bevel-side-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#23262a" />
+      <stop offset="100%" stop-color="#0d0e10" />
+    </linearGradient>
+
+
+    <linearGradient id="metal-main" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#eceff2" />
+      <stop offset="30%" stop-color="#cfd4da" />
+      <stop offset="65%" stop-color="#9aa0a8" />
+      <stop offset="100%" stop-color="#767c84" />
+    </linearGradient>
+
+    <linearGradient id="metal-edge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85" />
+      <stop offset="45%" stop-color="#b4bac2" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#3a3e44" stop-opacity="0.9" />
+    </linearGradient>
+
+
+    <filter id="emblem-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#000000" flood-opacity="0.72" />
+    </filter>
+
+
+    <clipPath id="icon-clip">
+      <polygon points="68,0 444,0 512,48 512,464 444,512 68,512 0,464 0,48" />
+    </clipPath>
+  </defs>
+
+
+  <g clip-path="url(#icon-clip)">
+
+    <rect width="512" height="512" fill="#141618" />
+
+
+    <polygon points="0,48 68,0 82,20 18,64" fill="#32363b" />
+    <polygon points="512,48 444,0 430,20 494,64" fill="#2c3035" />
+    <polygon points="0,464 68,512 82,492 18,448" fill="#141618" />
+    <polygon points="512,464 444,512 430,492 494,448" fill="#0d0e10" />
+
+
+    <polygon points="68,0 444,0 430,20 82,20" fill="url(#bevel-top)" />
+    <polygon points="68,512 444,512 430,492 82,492" fill="url(#bevel-bottom)" />
+
+
+    <polygon points="0,48 18,64 82,20 42,256 18,448 0,464" fill="url(#bevel-side-light)" />
+    <polygon points="18,64 82,20 42,256" fill="#2f3338" opacity="0.7" />
+    <polygon points="18,448 82,492 42,256" fill="#15171a" opacity="0.85" />
+
+
+    <polygon points="512,48 494,64 430,20 470,256 494,448 512,464" fill="url(#bevel-side-dark)" />
+    <polygon points="494,64 430,20 470,256" fill="#2a2e33" opacity="0.75" />
+    <polygon points="494,448 430,492 470,256" fill="#0f1113" opacity="0.9" />
+
+
+    <polygon points="82,20 430,20 470,256 430,492 82,492 42,256" fill="url(#bg-face)" />
+
+
+    <polyline points="18,64 82,20 430,20 494,64" fill="none" stroke="#636870" stroke-width="1.5" stroke-opacity="0.5" />
+    <polyline points="18,448 82,492 430,492 494,448" fill="none" stroke="#000000" stroke-width="2" stroke-opacity="0.6" />
+  </g>
+
+
+  <g filter="url(#emblem-shadow)">
+
+    <path d="M 246 92
+         L 182 92
+         L 104 170
+         L 104 342
+         L 182 420
+         L 246 420
+         L 334 332
+         L 334 296
+         L 230 192
+         L 278 144
+         L 312 144
+         L 356 188
+         L 356 330
+         L 266 420
+         L 330 420
+         L 408 342
+         L 408 170
+         L 330 92
+         L 266 92
+         L 178 180
+         L 178 216
+         L 282 320
+         L 234 368
+         L 200 368
+         L 156 324
+         L 156 182
+         Z" fill="url(#metal-main)" stroke="url(#metal-edge)" stroke-width="3" stroke-linejoin="miter" />
+
+
+    <polygon points="296,166 334,204 334,232 298,232 298,212 274,188" fill="url(#metal-main)" stroke="url(#metal-edge)" stroke-width="3" stroke-linejoin="miter" />
+
+
+    <polygon points="216,346 178,308 178,280 214,280 214,300 238,324" fill="url(#metal-main)" stroke="url(#metal-edge)" stroke-width="3" stroke-linejoin="miter" />
+  </g>
+</svg>

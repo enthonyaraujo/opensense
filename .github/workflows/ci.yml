@@ -1,22 +1,58 @@
 name: Build and test
+
 on:
-  push:
-    branches: [main, develop]
   pull_request:
+
 permissions:
   contents: read
+
 jobs:
-  linux:
+  build-and-test:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libgtk-4-dev meson ninja-build
-      - name: Configure
-        run: meson setup build
-      - name: Build
-        run: meson compile -C build
-      - name: Test
-        run: meson test -C build --print-errorlogs
+          sudo apt-get install -y \
+            build-essential clang libgtk-4-dev meson ninja-build \
+            valgrind desktop-file-utils appstream shellcheck
+
+      - name: Shell script check (opensense-helper)
+        run: |
+          bash -n scripts/opensense-helper
+          shellcheck scripts/opensense-helper
+
+      - name: Configure & build (GCC, -Werror)
+        run: |
+          meson setup build-gcc -Dwerror=true
+          meson compile -C build-gcc
+          meson test -C build-gcc --print-errorlogs
+
+      - name: Configure & build (Clang, -Werror)
+        run: |
+          CC=clang meson setup build-clang -Dwerror=true
+          meson compile -C build-clang
+          meson test -C build-clang --print-errorlogs
+
+      - name: Static analysis (GCC -fanalyzer)
+        run: |
+          meson setup build-analyzer -Dc_args=-fanalyzer -Dwerror=true
+          meson compile -C build-analyzer
+
+      - name: Memory leak check (Valgrind)
+        run: |
+          G_SLICE=always-malloc valgrind \
+            --leak-check=full \
+            --show-leak-kinds=definite,indirect \
+            --errors-for-leak-kinds=definite,indirect \
+            --error-exitcode=1 \
+            ./build-gcc/test-backend --verbose
+
+      - name: Validate desktop and AppStream metadata
+        run: |
+          desktop-file-validate data/io.github.enthonyaraujo.opensense.desktop
+          appstreamcli validate --no-net data/io.github.enthonyaraujo.opensense.metainfo.xml
