@@ -4,6 +4,9 @@
 #include <math.h>
 
 #define GAUGE_SIZE 146
+#define GAUGE_MIN_DIAMETER 112
+#define GAUGE_PREFERRED_DIAMETER 180
+#define GAUGE_MAX_DIAMETER 220
 #define GAUGE_CENTER (GAUGE_SIZE / 2.0)
 #define RING_RADIUS 42.0
 #define FRAME_MS 65
@@ -149,13 +152,18 @@ static void draw_layout(GtkSnapshot *snapshot, PangoLayout *layout, float y, con
     gtk_snapshot_restore(snapshot);
 }
 
+static GtkSizeRequestMode os_fan_gauge_get_request_mode(GtkWidget *widget) {
+    (void)widget;
+    return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+}
+
 static void os_fan_gauge_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
                                  int *minimum, int *natural, int *min_baseline, int *nat_baseline) {
     (void)widget;
-    (void)orientation;
-    (void)for_size;
-    *minimum = 112;
-    *natural = GAUGE_SIZE;
+    *minimum = GAUGE_MIN_DIAMETER;
+    *natural = GAUGE_PREFERRED_DIAMETER;
+    if (orientation == GTK_ORIENTATION_VERTICAL && for_size >= 0)
+        *natural = CLAMP(for_size, GAUGE_MIN_DIAMETER, GAUGE_PREFERRED_DIAMETER);
     *min_baseline = -1;
     *nat_baseline = -1;
 }
@@ -164,7 +172,7 @@ static void os_fan_gauge_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     OsFanGauge *self = OS_FAN_GAUGE(widget);
     int width = gtk_widget_get_width(widget);
     int height = gtk_widget_get_height(widget);
-    int diameter = MIN(width, height);
+    int diameter = MIN(GAUGE_MAX_DIAMETER, MIN(width, height));
     if (diameter <= 0)
         return;
 
@@ -184,6 +192,7 @@ static void os_fan_gauge_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     graphene_rect_t bounds = GRAPHENE_RECT_INIT(-GAUGE_CENTER, -GAUGE_CENTER, GAUGE_SIZE, GAUGE_SIZE);
     gtk_snapshot_save(snapshot);
     gtk_snapshot_translate(snapshot, &GRAPHENE_POINT_INIT(width / 2.0f, height / 2.0f));
+    gtk_snapshot_save(snapshot);
     gtk_snapshot_scale(snapshot, factor, factor);
     gtk_snapshot_append_texture(snapshot, self->casing, &bounds);
 
@@ -204,6 +213,8 @@ static void os_fan_gauge_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
                                                          RING_SIZE, RING_SIZE);
         gtk_snapshot_append_texture(snapshot, self->ring, &ring_bounds);
     }
+
+    gtk_snapshot_restore(snapshot);
 
     const GdkRGBA value = {OS_RGB(INK), 1};
     const GdkRGBA unit = {OS_RGB(MUTED), 1};
@@ -272,6 +283,7 @@ static void os_fan_gauge_dispose(GObject *object) {
 static void os_fan_gauge_class_init(OsFanGaugeClass *klass) {
     G_OBJECT_CLASS(klass)->dispose = os_fan_gauge_dispose;
     GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+    widget_class->get_request_mode = os_fan_gauge_get_request_mode;
     widget_class->measure = os_fan_gauge_measure;
     widget_class->snapshot = os_fan_gauge_snapshot;
     widget_class->map = os_fan_gauge_map;

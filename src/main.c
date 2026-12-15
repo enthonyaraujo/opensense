@@ -18,6 +18,9 @@
 #define NARROW_BREAKPOINT 700
 #define COMPACT_BREAKPOINT 520
 #define WINDOW_MIN_WIDTH 360
+#define DASHBOARD_MAX_WIDTH 1440
+#define CHART_MIN_HEIGHT 150
+#define CHART_MAX_HEIGHT 220
 #define MAX_PROFILE_BTNS 8
 
 typedef struct App App;
@@ -44,7 +47,6 @@ struct App {
     GtkWidget *overlay;
     GtkWidget *scrim;
     GtkWidget *main_box;
-    GtkWidget *identity;
     GtkWidget *header_subtitle;
     GtkWidget *settings_btn;
     GtkWidget *settings_btn_label;
@@ -1083,17 +1085,22 @@ static void apply_responsive_layout(App *a, int width) {
     a->last_win_width = width;
     settings_drawer_set_width(a->drawer, width);
 
-    int margin = width < COMPACT_BREAKPOINT ? 12 : 22;
+    int outer_margin = width < COMPACT_BREAKPOINT ? 12 : 22;
+    int margin = MAX(outer_margin, (width - DASHBOARD_MAX_WIDTH + 1) / 2);
+    int dashboard_width = width - 2 * margin;
     gtk_widget_set_margin_start(a->main_box, margin);
     gtk_widget_set_margin_end(a->main_box, margin);
-    gtk_widget_set_margin_start(a->identity, MAX(margin - 27, 0));
     gtk_widget_set_visible(a->settings_btn_label, width >= COMPACT_BREAKPOINT);
     gtk_orientable_set_orientation(GTK_ORIENTABLE(a->relog_banner),
                                    width < COMPACT_BREAKPOINT ? GTK_ORIENTATION_VERTICAL
                                                               : GTK_ORIENTATION_HORIZONTAL);
 
     gboolean narrow = width < NARROW_BREAKPOINT;
-    gtk_widget_set_vexpand(a->dashboard, !narrow);
+    /* Size the plots for the capped dashboard, independent of spare window height. */
+    int chart_height = CLAMP(CHART_MIN_HEIGHT + (dashboard_width - 1100) / 8,
+                             CHART_MIN_HEIGHT, CHART_MAX_HEIGHT);
+    for (int i = 0; i < 2; i++)
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), chart_height);
     if (narrow != a->is_narrow) {
         a->is_narrow = narrow;
         GtkLayoutManager *layout = gtk_widget_get_layout_manager(a->dashboard);
@@ -1242,7 +1249,7 @@ static GtkWidget *build_fan_panel(App *a) {
     }
     os_add(content, modes);
 
-    GtkWidget *gauges = os_box(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *gauges = os_box(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_set_homogeneous(GTK_BOX(gauges), TRUE);
     gtk_widget_set_vexpand(gauges, TRUE);
     for (int i = 0; i < 2; i++) {
@@ -1348,9 +1355,10 @@ static GtkWidget *build_monitor_panel(App *a) {
     os_add(legend, window);
     os_add(content, legend);
 
-    GtkWidget *cards = os_box(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *cards = os_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_box_set_homogeneous(GTK_BOX(cards), TRUE);
     gtk_widget_set_vexpand(cards, TRUE);
+    gtk_widget_set_valign(cards, GTK_ALIGN_CENTER);
     for (int i = 0; i < 2; i++) {
         a->chart_data[i] = (ChartData){.app = a, .index = i};
 
@@ -1380,8 +1388,7 @@ static GtkWidget *build_monitor_panel(App *a) {
         gtk_widget_add_css_class(a->chart[i], "plot");
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(a->chart[i]), chart_draw, &a->chart_data[i], NULL);
         gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(a->chart[i]), 164);
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), 94);
-        gtk_widget_set_vexpand(a->chart[i], TRUE);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart[i]), CHART_MIN_HEIGHT);
         const char *description = i ? "GPU temperature and load history" : "CPU temperature and load history";
         gtk_accessible_update_property(GTK_ACCESSIBLE(a->chart[i]),
                                        GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
@@ -1486,20 +1493,24 @@ static void activate(GtkApplication *application, gpointer data) {
     a->main_box = os_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_top(a->main_box, 16);
     gtk_widget_set_margin_bottom(a->main_box, 16);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), a->main_box);
+    gtk_widget_set_valign(a->main_box, GTK_ALIGN_CENTER);
+    GtkWidget *viewport = gtk_viewport_new(NULL, NULL);
+    gtk_scrollable_set_vscroll_policy(GTK_SCROLLABLE(viewport), GTK_SCROLL_NATURAL);
+    gtk_viewport_set_child(GTK_VIEWPORT(viewport), a->main_box);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), viewport);
 
     GtkWidget *header = gtk_header_bar_new();
     gtk_widget_add_css_class(header, "sense-header");
-    a->identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_add_css_class(a->identity, "identity");
+    GtkWidget *identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(identity, "identity");
     GtkWidget *brand = os_label(NULL, "brand");
     gtk_label_set_markup(GTK_LABEL(brand), "Open<span foreground=\"" OS_COLOR_STRING(OS_COLOR_RED) "\">Sense</span>");
-    os_add(a->identity, brand);
+    os_add(identity, brand);
     a->header_subtitle = os_label("Detecting hardware…", "subtle");
     gtk_label_set_ellipsize(GTK_LABEL(a->header_subtitle), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(a->header_subtitle), 55);
-    os_add(a->identity, a->header_subtitle);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), a->identity);
+    os_add(identity, a->header_subtitle);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), identity);
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), os_box(GTK_ORIENTATION_HORIZONTAL, 0));
 
     a->settings_btn = gtk_button_new();

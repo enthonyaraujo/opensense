@@ -60,7 +60,7 @@ static const char OPENSENSE_CSS_1[] =
 "}\n"
 ".fan-well {\n"
 "  background: linear-gradient(180deg, @os_recess, @os_panel);\n"
-"  border: 1px solid @os_edge; border-radius: 3px; padding: 8px;\n"
+"  border: 1px solid @os_edge; border-radius: 3px; padding: 12px;\n"
 "}\n"
 ".device { color: @os_ink; font-size: 11px; font-weight: 800; letter-spacing: 1.1px; text-transform: uppercase; }\n"
 ".power-summary { color: @os_muted; font-size: 12px; padding: 1px 0 0 1px; font-variant-numeric: tabular-nums; }\n"

@@ -145,7 +145,7 @@ GtkWidget *os_chamfer_panel_new(const char *title) {
     gtk_box_append(GTK_BOX(self->body), header);
     gtk_accessible_update_property(GTK_ACCESSIBLE(self), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
 
-    self->content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    self->content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_top(self->content, 12);
     gtk_widget_set_margin_bottom(self->content, 13);
     gtk_widget_set_margin_start(self->content, 13);
