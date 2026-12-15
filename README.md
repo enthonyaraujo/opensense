@@ -1,6 +1,6 @@
 # OpenSense
 
-FOTO
+![OpenSense dashboard](docs/images/opensense.png)
 
 ## Features
 
