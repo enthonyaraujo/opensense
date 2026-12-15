@@ -1,0 +1,19 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: opensense
+Source: https://github.com/enthonyaraujo/opensense
+
+Files: *
+Copyright: 2026 Enthony Araujo
+License: GPL-3.0-or-later
+
+Files: drivers/Linuwu-Sense/*
+Copyright: 0x7375646F and Linuwu-Sense contributors
+License: GPL-3.0-only
+
+License: GPL-3.0-or-later
+ On Debian systems, the full text of the GNU General Public License version 3
+ can be found in `/usr/share/common-licenses/GPL-3'.
+
+License: GPL-3.0-only
+ On Debian systems, the full text of the GNU General Public License version 3
+ can be found in `/usr/share/common-licenses/GPL-3'.

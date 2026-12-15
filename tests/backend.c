@@ -1,25 +1,381 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "backend.h"
-static void parse(void) {
-    int a,b;
-    g_assert_true(sense_parse_fans("50,100\n",&a,&b));
-    g_assert_cmpint(a,==,50); g_assert_cmpint(b,==,100);
-    g_assert_true(sense_parse_fans("0,0",&a,&b));
-    g_assert_false(sense_parse_fans("50,",&a,&b));
-    g_assert_false(sense_parse_fans("50,101",&a,&b));
-    g_assert_false(sense_parse_fans("50,70x",&a,&b));
-    g_assert_false(sense_parse_fans("-1,70",&a,&b));
+#include "driver.h"
+
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static void write_mock_file(const char *root, const char *rel, const char *content) {
+    g_autofree char *full = g_strconcat(root, rel, NULL);
+    g_autofree char *dir = g_path_get_dirname(full);
+    g_assert_cmpint(g_mkdir_with_parents(dir, 0755), ==, 0);
+    GError *err = NULL;
+    g_assert_true(g_file_set_contents(full, content, -1, &err));
+    g_assert_no_error(err);
 }
-static void policy(void) {
-    g_assert_true(sense_valid_fan(0)); g_assert_true(sense_valid_fan(50));
-    g_assert_true(sense_valid_fan(100)); g_assert_false(sense_valid_fan(49));
+
+static void rm_rf(const char *path) {
+    GDir *dir = g_dir_open(path, 0, NULL);
+    if (dir) {
+        const char *entry;
+        while ((entry = g_dir_read_name(dir)) != NULL) {
+            g_autofree char *child = g_build_filename(path, entry, NULL);
+            if (g_file_test(child, G_FILE_TEST_IS_DIR))
+                rm_rf(child);
+            else {
+                g_chmod(child, 0600);
+                g_unlink(child);
+            }
+        }
+        g_dir_close(dir);
+        g_rmdir(path);
+    } else {
+        g_chmod(path, 0600);
+        g_unlink(path);
+    }
+}
+
+static char *make_mock_root(void) {
+    GError *err = NULL;
+    char *dir = g_dir_make_tmp("opensense-test-XXXXXX", &err);
+    g_assert_no_error(err);
+    g_assert_nonnull(dir);
+    return dir;
+}
+
+static void setup_full_nitro_mock(const char *root) {
+    write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_family", "Acer Nitro V 15\n");
+    write_mock_file(root, "/sys/class/dmi/id/bios_version", "V1.60\n");
+    write_mock_file(root, "/proc/sys/kernel/osrelease", "7.3.8-300.fc45.x86_64\n");
+    write_mock_file(root, "/proc/cpuinfo", "processor\t: 0\nmodel name\t: 13th Gen Intel(R) Core(TM) i5-13420H\n");
+    write_mock_file(root, "/proc/stat", "cpu  1000 100 500 8000 200 10 20 0 0 0\n");
+    write_mock_file(root, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "3200000\n");
+    write_mock_file(root, "/sys/devices/system/cpu/cpu1/cpufreq/scaling_cur_freq", "3600000\n");
+
+    /* Linuwu-Sense nitro_sense + four_zoned_kb + turbo_sense */
+    write_mock_file(root, "/sys/module/linuwu_sense/initstate", "live\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", "0,0\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/battery_limiter", "1\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/battery_calibration", "0\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/usb_charging", "20\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/backlight_timeout", "1\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/turbo_sense/turbo_state", "0\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb/four_zone_mode", "1,3,100,1,255,0,64\n");
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb/per_zone_mode", "ff0000,00ff00,0000ff,ffffff,80\n");
+
+    /* Modern /sys/class/platform-profile */
+    write_mock_file(root, "/sys/class/platform-profile/platform-profile-0/name", "acer-wmi\n");
+    write_mock_file(root, "/sys/class/platform-profile/platform-profile-0/profile", "balanced\n");
+    write_mock_file(root, "/sys/class/platform-profile/platform-profile-0/choices",
+                    "low-power quiet balanced balanced-performance performance\n");
+
+    /* Dynamic non-fixed hwmon indices */
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/name", "acer\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan1_input", "2450\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan2_input", "2100\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/temp1_input", "51000\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/temp2_input", "44000\n");
+
+    write_mock_file(root, "/sys/class/hwmon/hwmon4/name", "coretemp\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon4/temp1_label", "Package id 0\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon4/temp1_input", "53000\n");
+
+    /* Power supply */
+    write_mock_file(root, "/sys/class/power_supply/ACAD/type", "Mains\n");
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "1\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/type", "Battery\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/capacity", "80\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/status", "Not charging\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/charge_full", "3000000\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/charge_full_design", "3750000\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/cycle_count", "181\n");
+    write_mock_file(root, "/sys/class/power_supply/BAT1/voltage_now", "16800000\n");
+
+    /* DRM GPUs (iGPU + suspended dGPU) */
+    write_mock_file(root, "/sys/class/drm/card1/device/vendor", "0x8086\n");
+    write_mock_file(root, "/sys/class/drm/card1/device/device", "0xa7a8\n");
+    write_mock_file(root, "/sys/class/drm/card1/gt_cur_freq_mhz", "450\n");
+
+    write_mock_file(root, "/sys/class/drm/card0/device/vendor", "0x10de\n");
+    write_mock_file(root, "/sys/class/drm/card0/device/device", "0x25ac\n");
+    write_mock_file(root, "/sys/class/drm/card0/device/power/runtime_status", "suspended\n");
+
+    /* Kernel build headers + installed module */
+    write_mock_file(root, "/lib/modules/7.3.8-300.fc45.x86_64/build/Makefile", "# mock\n");
+    write_mock_file(root, "/lib/modules/7.3.8-300.fc45.x86_64/extra/linuwu_sense.ko.xz", "mock\n");
+    write_mock_file(root, "/var/lib/dkms/status.txt", "linuwu-sense/1.0, 7.3.8-300.fc45.x86_64, x86_64: installed\n");
+}
+
+static void test_fan_parse_and_policy(void) {
+    int a = -1, b = -1;
+    g_assert_true(sense_parse_fans("50,100\n", &a, &b));
+    g_assert_cmpint(a, ==, 50);
+    g_assert_cmpint(b, ==, 100);
+    g_assert_true(sense_parse_fans("0,0", &a, &b));
+    g_assert_cmpint(a, ==, 0);
+    g_assert_cmpint(b, ==, 0);
+    g_assert_false(sense_parse_fans("50,", &a, &b));
+    g_assert_false(sense_parse_fans("50,101", &a, &b));
+    g_assert_false(sense_parse_fans("50,70x", &a, &b));
+    g_assert_false(sense_parse_fans("-1,70", &a, &b));
+    g_assert_false(sense_parse_fans(NULL, &a, &b));
+
+    g_assert_true(sense_valid_fan(0));
+    g_assert_true(sense_valid_fan(50));
+    g_assert_true(sense_valid_fan(100));
+    g_assert_false(sense_valid_fan(1));
+    g_assert_false(sense_valid_fan(49));
     g_assert_false(sense_valid_fan(101));
-    GError *e=NULL;
-    g_assert_false(sense_set_fans(1,100,&e)); g_assert_nonnull(e); g_clear_error(&e);
-    g_assert_false(sense_set_option("battery_calibration",1,&e)); g_assert_nonnull(e); g_clear_error(&e);
+    g_assert_false(sense_valid_fan(-5));
+
+    g_assert_cmpint(sense_classify_fan_mode(0, 0), ==, SENSE_FAN_MODE_AUTO);
+    g_assert_cmpint(sense_classify_fan_mode(100, 100), ==, SENSE_FAN_MODE_MAX);
+    g_assert_cmpint(sense_classify_fan_mode(70, 0), ==, SENSE_FAN_MODE_CUSTOM);
+    g_assert_cmpint(sense_classify_fan_mode(60, 80), ==, SENSE_FAN_MODE_CUSTOM);
+    g_assert_cmpint(sense_classify_fan_mode(-1, 0), ==, SENSE_FAN_MODE_UNKNOWN);
 }
-int main(int argc,char **argv) {
-    g_test_init(&argc,&argv,NULL);
-    g_test_add_func("/sense/fans/parse",parse);
-    g_test_add_func("/sense/fans/policy",policy);
+
+static void test_rgb_parse_and_validation(void) {
+    SenseFourZoneRgb fx;
+    g_assert_true(sense_parse_four_zone_rgb("4,5,100,2,255,128,0\n", &fx));
+    g_assert_cmpint(fx.mode, ==, 4);
+    g_assert_cmpint(fx.speed, ==, 5);
+    g_assert_cmpint(fx.brightness, ==, 100);
+    g_assert_cmpint(fx.direction, ==, 2);
+    g_assert_cmpint(fx.red, ==, 255);
+    g_assert_cmpint(fx.green, ==, 128);
+    g_assert_cmpint(fx.blue, ==, 0);
+    g_assert_true(sense_valid_four_zone_rgb(&fx));
+
+    /* Wave (3) and Shifting (4) require direction 1 or 2 */
+    fx.direction = 0;
+    g_assert_false(sense_valid_four_zone_rgb(&fx));
+    g_assert_false(sense_parse_four_zone_rgb("8,1,50,1,0,0,0", &fx));
+    g_assert_false(sense_parse_four_zone_rgb("1,1,101,1,0,0,0", &fx));
+
+    SensePerZoneRgb pz;
+    g_assert_true(sense_parse_per_zone_rgb("4287f5,FF5733,33ff57,ff33a6,100\n", &pz));
+    g_assert_cmpstr(pz.zone[1], ==, "ff5733");
+    g_assert_cmpint(pz.brightness, ==, 100);
+    g_assert_true(sense_valid_per_zone_rgb(&pz));
+    g_assert_false(sense_parse_per_zone_rgb("gggggg,000000,000000,000000,100", &pz));
+    g_assert_false(sense_parse_per_zone_rgb("ffffff,ffffff,ffffff,100", &pz));
+}
+
+static void test_hardware_discovery_and_sensors(void) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    sense_set_polkit_helper(NULL, FALSE);
+
+    SenseBackend b;
+    SenseSample s;
+    sense_init(&b, TRUE);
+    sense_read(&b, &s);
+
+    g_assert_true(s.driver);
+    g_assert_true(s.module_loaded);
+    g_assert_cmpstr(s.sense_family, ==, "nitro_sense");
+    g_assert_cmpstr(s.model, ==, "Nitro ANV15-51");
+    g_assert_cmpstr(s.cpu_name, ==, "13th Gen Intel(R) Core(TM) i5-13420H");
+    g_assert_cmpint(s.rpm[0], ==, 2450);
+    g_assert_cmpint(s.rpm[1], ==, 2100);
+    g_assert_cmpint(s.fan[0], ==, 0);
+    g_assert_cmpint(s.fan[1], ==, 0);
+    g_assert_cmpint(s.fan_mode, ==, SENSE_FAN_MODE_AUTO);
+    g_assert_cmpint(s.temp[0], ==, 51);
+    g_assert_cmpint(s.temp[1], ==, 44);
+    g_assert_cmpint(s.freq_mhz[0], ==, 3400);
+    g_assert_cmpint(s.ac, ==, 1);
+    g_assert_cmpint(s.battery, ==, 80);
+    g_assert_cmpint(s.battery_health, ==, 80);
+    g_assert_cmpint(s.battery_cycles, ==, 181);
+    g_assert_cmpint(s.battery_voltage_mv, ==, 16800);
+    g_assert_cmpstr(s.battery_status, ==, "Not charging");
+    g_assert_true(s.profile_available);
+    g_assert_true(s.profile_modern_api);
+    g_assert_cmpstr(s.profile, ==, "balanced");
+    g_assert_true(s.has_igpu);
+    g_assert_cmpint(s.igpu_freq_mhz, ==, 450);
+    g_assert_true(s.has_dgpu);
+    /* Suspended dGPU must NOT wake or initialize NVML */
+    g_assert_cmpint(s.dgpu_power_state, ==, SENSE_GPU_POWER_SUSPENDED);
+    g_assert_false(b.nv_initialized);
+    g_assert_true(s.rgb_available);
+    g_assert_false(s.rgb_enek5130_hid);
+    g_assert_true(s.turbo_available);
+    g_assert_cmpint(s.turbo_state, ==, 0);
+    g_assert_false(s.coolboost_supported);
+
+    /* Second CPU read verifies real utilization delta */
+    write_mock_file(root, "/proc/stat", "cpu  1500 100 700 8300 200 10 20 0 0 0\n");
+    sense_read(&b, &s);
+    g_assert_cmpint(s.load[0], ==, 70);
+
+    /* Suspend/resume resets CPU baseline so next read does not produce bogus spike */
+    sense_on_resume(&b);
+    write_mock_file(root, "/proc/stat", "cpu  1600 100 750 8400 200 10 20 0 0 0\n");
+    sense_read(&b, &s);
+    g_assert_cmpint(s.load[0], ==, SENSE_UNKNOWN);
+
+    sense_close(&b);
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+static void test_writes_validation_and_permissions(void) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    sense_set_polkit_helper(NULL, FALSE);
+
+    GError *err = NULL;
+
+    /* Valid fan writes including independent Auto/Custom */
+    g_assert_true(sense_set_fans(100, 100, &err));
+    g_assert_no_error(err);
+    g_assert_true(sense_set_fans(0, 75, &err));
+    g_assert_no_error(err);
+    g_assert_true(sense_set_fans(65, 0, &err));
+    g_assert_no_error(err);
+    g_assert_true(sense_set_fans(0, 0, &err));
+    g_assert_no_error(err);
+
+    /* Invalid fan speed rejected before touching sysfs */
+    g_assert_false(sense_set_fans(30, 80, &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+
+    /* Profile switching & AC vs Battery enforcement */
+    g_assert_true(sense_set_profile("performance", &err));
+    g_assert_no_error(err);
+    g_assert_false(sense_set_profile("fake-profile", &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+
+    /* Simulate unplugging AC: performance & quiet must be blocked on battery */
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "0\n");
+    g_assert_false(sense_set_profile("performance", &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+    g_assert_true(sense_set_profile("low-power", &err));
+    g_assert_no_error(err);
+
+    /* Battery calibration requires explicit confirmation AND AC power */
+    g_assert_false(sense_set_option("battery_calibration", 1, &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+    g_assert_false(sense_set_battery_calibration(TRUE, FALSE, &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+    g_assert_false(sense_set_battery_calibration(TRUE, TRUE, &err)); /* still on battery */
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "1\n");
+    g_assert_true(sense_set_battery_calibration(TRUE, TRUE, &err));
+    g_assert_no_error(err);
+    g_assert_cmpint(sense_get_option("battery_calibration"), ==, 1);
+    g_assert_true(sense_set_battery_calibration(FALSE, FALSE, &err));
+    g_assert_no_error(err);
+
+    /* Standard options & RGB */
+    g_assert_true(sense_set_option("battery_limiter", 0, &err));
+    g_assert_no_error(err);
+    g_assert_true(sense_set_option("usb_charging", 30, &err));
+    g_assert_no_error(err);
+    g_assert_false(sense_set_option("usb_charging", 25, &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+
+    SenseFourZoneRgb fx = {.mode = 3, .speed = 4, .brightness = 90, .direction = 2, .red = 0, .green = 0, .blue = 0};
+    g_assert_true(sense_set_four_zone_rgb(&fx, &err));
+    g_assert_no_error(err);
+
+    SensePerZoneRgb pz = {.zone = {"e23a42", "112233", "445566", "abcdef"}, .brightness = 100};
+    g_assert_true(sense_set_per_zone_rgb(&pz, &err));
+    g_assert_no_error(err);
+
+    /* Read-only permission rejection */
+    g_autofree char *fan_file = g_strconcat(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", NULL);
+    g_assert_cmpint(g_chmod(fan_file, 0444), ==, 0);
+    g_assert_false(sense_set_fans(80, 80, &err));
+    g_assert_nonnull(err);
+    g_clear_error(&err);
+    g_chmod(fan_file, 0644);
+
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+static void test_missing_driver_kernel_mismatch_and_legacy_profile(void) {
+    g_autofree char *root = make_mock_root();
+    write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/proc/sys/kernel/osrelease", "7.3.8-300.fc45.x86_64\n");
+    write_mock_file(root, "/sys/module/acer_wmi/initstate", "live\n");
+    write_mock_file(root, "/sys/firmware/acpi/platform_profile", "balanced\n");
+    write_mock_file(root, "/sys/firmware/acpi/platform_profile_choices", "low-power balanced performance\n");
+    write_mock_file(root, "/sys/class/hidraw/hidraw0/device/uevent", "HID_NAME=ENEK5130 Keyboard\n");
+    sense_set_root(root);
+
+    /* Missing driver & stock acer_wmi conflict */
+    DriverDiagnostics diag;
+    driver_diagnose(&diag);
+    g_assert_true(diag.is_acer_hardware);
+    g_assert_false(diag.module_loaded);
+    g_assert_true(diag.acer_wmi_loaded);
+    g_assert_cmpint(diag.state, ==, DRIVER_STATE_CONFLICT_ACER_WMI);
+
+    /* Legacy ACPI platform_profile fallback & unavailable sensors */
+    SenseBackend b;
+    SenseSample s;
+    sense_init(&b, TRUE);
+    sense_read(&b, &s);
+    g_assert_false(s.driver);
+    g_assert_cmpint(s.rpm[0], ==, SENSE_UNKNOWN);
+    g_assert_cmpint(s.rpm[1], ==, SENSE_UNKNOWN);
+    g_assert_cmpint(s.temp[0], ==, SENSE_UNKNOWN);
+    g_assert_cmpint(s.temp[1], ==, SENSE_UNKNOWN);
+    g_assert_true(s.profile_available);
+    g_assert_false(s.profile_modern_api);
+    g_assert_cmpstr(s.profile, ==, "balanced");
+    g_assert_true(s.rgb_enek5130_hid);
+    sense_close(&b);
+
+    /* Kernel upgrade mismatch: DKMS registered for older kernel only */
+    write_mock_file(root, "/var/lib/dkms/status.txt", "linuwu-sense/1.0, 7.3.6-300.fc45.x86_64, x86_64: installed\n");
+    driver_diagnose(&diag);
+    g_assert_cmpint(diag.state, ==, DRIVER_STATE_KERNEL_MISMATCH);
+
+    /* Secure Boot enabled without MOK keys */
+    const unsigned char sb_on[5] = {0x06, 0x00, 0x00, 0x00, 0x01};
+    g_autofree char *sb_path = g_strconcat(root, "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c", NULL);
+    g_autofree char *sb_dir = g_path_get_dirname(sb_path);
+    g_mkdir_with_parents(sb_dir, 0755);
+    g_file_set_contents(sb_path, (const char *)sb_on, sizeof(sb_on), NULL);
+    g_autofree char *dkms_txt = g_strconcat(root, "/var/lib/dkms/status.txt", NULL);
+    g_unlink(dkms_txt);
+    driver_diagnose(&diag);
+    g_assert_cmpint(diag.secure_boot, ==, 1);
+    if (!diag.mok_keys_present)
+        g_assert_cmpint(diag.state, ==, DRIVER_STATE_SECURE_BOOT_BLOCKED);
+
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+int main(int argc, char **argv) {
+    g_test_init(&argc, &argv, NULL);
+    g_test_add_func("/sense/fans/parse_and_policy", test_fan_parse_and_policy);
+    g_test_add_func("/sense/rgb/parse_and_validation", test_rgb_parse_and_validation);
+    g_test_add_func("/sense/integration/discovery_and_sensors", test_hardware_discovery_and_sensors);
+    g_test_add_func("/sense/integration/writes_and_permissions", test_writes_validation_and_permissions);
+    g_test_add_func("/sense/driver/missing_mismatch_and_legacy", test_missing_driver_kernel_mismatch_and_legacy_profile);
     return g_test_run();
 }

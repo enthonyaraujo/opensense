@@ -1,0 +1,7 @@
+opensense (0.2.0-1) unstable; urgency=medium
+
+  * Complete Linuwu-Sense integration, async telemetry/writes, wake-safe NVIDIA
+    auto-detection, modern platform-profile support, RGB controls, and Polkit
+    assisted driver management.
+
+ -- Enthony Araujo <enthonyaraujo@users.noreply.github.com>  Tue, 15 Dec 2026 16:00:00 -0300

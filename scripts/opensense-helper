@@ -1,0 +1,365 @@
+#!/usr/bin/env bash
+# OpenSense privileged helper — strictly delimited Polkit backend
+# NEVER accepts arbitrary commands or arbitrary filesystem paths.
+# Preserves upstream Linuwu-Sense license (GPL-3.0) and authorship.
+
+set -euo pipefail
+
+MODNAME="linuwu_sense"
+PKGNAME="linuwu-sense"
+GROUPNAME="linuwu_sense"
+BLACKLIST_FILE="/etc/modprobe.d/blacklist-acer_wmi.conf"
+MODLOAD_FILE="/etc/modules-load.d/linuwu_sense.conf"
+SERVICE_FILE="/etc/systemd/system/linuwu_sense.service"
+TMPFILES_FILE="/etc/tmpfiles.d/linuwu_sense.conf"
+UDEV_FILE="/etc/udev/rules.d/99-linuwu-sense.rules"
+SYSFS_BASE="/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi"
+
+die() {
+    echo "Error: $*" >&2
+    exit 1
+}
+
+require_root() {
+    if [[ "$(id -u)" -ne 0 ]]; then
+        die "opensense-helper must be executed with root privileges via Polkit (pkexec)."
+    fi
+}
+
+validate_user() {
+    local user="$1"
+    [[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "Invalid username."
+    [[ "$user" != "root" ]] || die "Refusing to add root to hardware group."
+    getent passwd "$user" >/dev/null 2>&1 || die "User '$user' does not exist."
+}
+
+validate_source_dir() {
+    local dir="$1"
+    [[ -d "$dir" ]] || die "Linuwu-Sense source directory does not exist: $dir"
+    [[ -f "$dir/dkms.conf" ]] || die "Missing dkms.conf in $dir"
+    [[ -f "$dir/src/linuwu_sense.c" ]] || die "Missing src/linuwu_sense.c in $dir"
+    [[ -f "$dir/Makefile" ]] || die "Missing Makefile in $dir"
+}
+
+check_secure_boot() {
+    local target_user="$1"
+    local sb_enabled=0
+    if command -v mokutil >/dev/null 2>&1; then
+        if mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
+            sb_enabled=1
+        fi
+    fi
+    if [[ "$sb_enabled" -eq 1 ]]; then
+        local user_home
+        user_home="$(getent passwd "$target_user" | cut -d: -f6)"
+        if [[ ! -f "$user_home/module-signing/MOK.priv" || ! -f "$user_home/module-signing/MOK.der" ]]; then
+            die "Secure Boot is enabled and MOK keys were not found in $user_home/module-signing/. Enroll a MOK signing key first; OpenSense will not disable Secure Boot."
+        fi
+    fi
+}
+
+detect_sense_subdir() {
+    if [[ -d "$SYSFS_BASE/nitro_sense" ]]; then
+        echo "nitro_sense"
+    elif [[ -d "$SYSFS_BASE/predator_sense" ]]; then
+        echo "predator_sense"
+    else
+        echo ""
+    fi
+}
+
+find_platform_profile_path() {
+    local d
+    for d in /sys/class/platform-profile/platform-profile-*; do
+        if [[ -f "$d/name" && -f "$d/profile" ]]; then
+            local name
+            name="$(cat "$d/name" 2>/dev/null || true)"
+            if [[ "$name" == "acer-wmi" || "$name" == "linuwu_sense" ]]; then
+                echo "$d/profile"
+                return 0
+            fi
+        fi
+    done
+    if [[ -f "/sys/firmware/acpi/platform_profile" ]]; then
+        echo "/sys/firmware/acpi/platform_profile"
+        return 0
+    fi
+    return 1
+}
+
+configure_permissions() {
+    local target_user="${1:-}"
+    if ! getent group "$GROUPNAME" >/dev/null 2>&1; then
+        groupadd --system "$GROUPNAME"
+    fi
+    if [[ -n "$target_user" ]]; then
+        usermod -aG "$GROUPNAME" "$target_user"
+    fi
+
+    # Install udev rules for immediate 0664 root:linuwu_sense permissions on module load & boot
+    cat > "$UDEV_FILE" <<'EOF'
+# Managed by OpenSense for Linuwu-Sense (0664 root:linuwu_sense: readable like default sysfs, writable only by root/linuwu_sense)
+ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="acer-wmi", RUN+="/bin/sh -c 'for d in /sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense /sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/predator_sense /sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb; do [ -d \"$d\" ] && chgrp -R linuwu_sense \"$d\" && chmod 0664 \"$d\"/* 2>/dev/null; done'"
+ACTION=="add|change", SUBSYSTEM=="platform-profile", ATTR{name}=="acer-wmi", RUN+="/bin/chgrp linuwu_sense /sys%p/profile", RUN+="/bin/chmod 0664 /sys%p/profile"
+EOF
+    chmod 0644 "$UDEV_FILE"
+
+    # Configure systemd-tmpfiles for boot persistence
+    local sense_dir
+    sense_dir="$(detect_sense_subdir)"
+    {
+        echo "# Linuwu-Sense sysfs permissions (managed by OpenSense)"
+        if [[ -n "$sense_dir" ]]; then
+            for attr in fan_speed battery_limiter battery_calibration usb_charging backlight_timeout boot_animation_sound lcd_override; do
+                if [[ -e "$SYSFS_BASE/$sense_dir/$attr" ]]; then
+                    echo "z $SYSFS_BASE/$sense_dir/$attr 0664 root $GROUPNAME -"
+                fi
+            done
+        fi
+        if [[ -d "$SYSFS_BASE/four_zoned_kb" ]]; then
+            for attr in four_zone_mode per_zone_mode; do
+                if [[ -e "$SYSFS_BASE/four_zoned_kb/$attr" ]]; then
+                    echo "z $SYSFS_BASE/four_zoned_kb/$attr 0664 root $GROUPNAME -"
+                fi
+            done
+        fi
+        if [[ -e "/sys/firmware/acpi/platform_profile" ]]; then
+            echo "z /sys/firmware/acpi/platform_profile 0664 root $GROUPNAME -"
+        fi
+    } > "$TMPFILES_FILE"
+    chmod 0644 "$TMPFILES_FILE"
+
+    # Apply permissions immediately to active sysfs nodes
+    if [[ -n "$sense_dir" ]]; then
+        for attr in fan_speed battery_limiter battery_calibration usb_charging backlight_timeout boot_animation_sound lcd_override; do
+            if [[ -e "$SYSFS_BASE/$sense_dir/$attr" ]]; then
+                chgrp "$GROUPNAME" "$SYSFS_BASE/$sense_dir/$attr"
+                chmod 0664 "$SYSFS_BASE/$sense_dir/$attr"
+            fi
+        done
+    fi
+    if [[ -d "$SYSFS_BASE/four_zoned_kb" ]]; then
+        for attr in four_zone_mode per_zone_mode; do
+            if [[ -e "$SYSFS_BASE/four_zoned_kb/$attr" ]]; then
+                chgrp "$GROUPNAME" "$SYSFS_BASE/four_zoned_kb/$attr"
+                chmod 0664 "$SYSFS_BASE/four_zoned_kb/$attr"
+            fi
+        done
+    fi
+    local pp
+    if pp="$(find_platform_profile_path)"; then
+        chgrp "$GROUPNAME" "$pp" 2>/dev/null || true
+        chmod 0664 "$pp" 2>/dev/null || true
+    fi
+    if [[ -e "/sys/firmware/acpi/platform_profile" ]]; then
+        chgrp "$GROUPNAME" "/sys/firmware/acpi/platform_profile" 2>/dev/null || true
+        chmod 0664 "/sys/firmware/acpi/platform_profile" 2>/dev/null || true
+    fi
+
+    udevadm control --reload-rules 2>/dev/null || true
+    systemd-tmpfiles --create "$TMPFILES_FILE" 2>/dev/null || true
+}
+
+cmd_install_or_repair() {
+    local mode="$1"
+    local target_user="$2"
+    local src_dir="$3"
+
+    require_root
+    validate_user "$target_user"
+    validate_source_dir "$src_dir"
+    check_secure_boot "$target_user"
+
+    local kver
+    kver="$(uname -r)"
+    command -v dkms >/dev/null 2>&1 || die "dkms is not installed. Install it first (Fedora: sudo dnf install dkms kernel-devel)."
+    command -v make >/dev/null 2>&1 || die "make is not installed."
+    command -v gcc >/dev/null 2>&1 || die "gcc is not installed."
+    [[ -d "/lib/modules/$kver/build" ]] || die "Kernel headers missing for $kver (/lib/modules/$kver/build)."
+
+    local pkgver
+    pkgver="$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' "$src_dir/dkms.conf")"
+    [[ -n "$pkgver" ]] || pkgver="1.0"
+    local dkms_src="/usr/src/${PKGNAME}-${pkgver}"
+
+    echo "[$mode] Preparing Linuwu-Sense ${pkgver} for kernel ${kver}..."
+    # Remove any prior DKMS entries for linuwu-sense / linuwu_sense
+    dkms remove -m "$PKGNAME" -v "$pkgver" --all 2>/dev/null || true
+    dkms remove -m "$MODNAME" -v "$pkgver" --all 2>/dev/null || true
+    rm -rf "$dkms_src"
+    mkdir -p "$dkms_src"
+
+    cp -a "$src_dir/dkms.conf" "$src_dir/Makefile" "$src_dir/src" "$dkms_src/"
+    [[ -f "$src_dir/dkms-sign.sh" ]] && cp -a "$src_dir/dkms-sign.sh" "$dkms_src/"
+    [[ -f "$src_dir/LICENSE" ]] && cp -a "$src_dir/LICENSE" "$dkms_src/"
+    find "$dkms_src/src" \( -name '*.o' -o -name '*.ko' -o -name '*.mod*' -o -name '*.cmd' -o -name 'Module.symvers' -o -name 'modules.order' \) -delete
+
+    # Export SUDO_USER so dkms-sign.sh finds MOK keys if present
+    export SUDO_USER="$target_user"
+    dkms add -m "$PKGNAME" -v "$pkgver"
+    dkms build -m "$PKGNAME" -v "$pkgver" -k "$kver"
+    dkms install -m "$PKGNAME" -v "$pkgver" -k "$kver" --force
+    depmod -a "$kver"
+
+    # Unload conflicting stock acer_wmi and load linuwu_sense
+    if lsmod | grep -qw "acer_wmi"; then
+        modprobe -r acer_wmi || die "Failed to unload stock acer_wmi module."
+    fi
+    if lsmod | grep -qw "$MODNAME"; then
+        modprobe -r "$MODNAME" || true
+    fi
+
+    if ! modprobe "$MODNAME"; then
+        # Restore stock acer_wmi so the system isn't left degraded
+        modprobe acer_wmi 2>/dev/null || true
+        die "Failed to load $MODNAME (restored acer_wmi). Check 'dmesg | tail -n 30' for details."
+    fi
+
+    # Persist boot configuration only after successful module load
+    printf '# Blacklist stock acer_wmi to prevent conflict with linuwu_sense\nblacklist acer_wmi\n' > "$BLACKLIST_FILE"
+    printf '# Load linuwu_sense at boot\n%s\n' "$MODNAME" > "$MODLOAD_FILE"
+
+    if [[ -f "$src_dir/linuwu_sense.service" ]]; then
+        cp "$src_dir/linuwu_sense.service" "$SERVICE_FILE"
+        chmod 0644 "$SERVICE_FILE"
+        systemctl daemon-reload
+        systemctl enable --now linuwu_sense.service 2>/dev/null || true
+    fi
+
+    sleep 1
+    configure_permissions "$target_user"
+    echo "Linuwu-Sense ${pkgver} installed and loaded for kernel ${kver}."
+}
+
+cmd_load() {
+    require_root
+    if lsmod | grep -qw "acer_wmi"; then
+        modprobe -r acer_wmi || die "Failed to unload conflicting acer_wmi module."
+    fi
+    if ! lsmod | grep -qw "$MODNAME"; then
+        if ! modprobe "$MODNAME"; then
+            modprobe acer_wmi 2>/dev/null || true
+            die "Failed to load $MODNAME. Check Secure Boot status or rebuild via DKMS."
+        fi
+    fi
+    sleep 1
+    configure_permissions ""
+    echo "Module $MODNAME loaded and permissions applied."
+}
+
+cmd_uninstall() {
+    local target_user="$1"
+    require_root
+    validate_user "$target_user"
+
+    systemctl disable --now linuwu_sense.service 2>/dev/null || true
+    rm -f "$SERVICE_FILE" "$MODLOAD_FILE" "$BLACKLIST_FILE" "$TMPFILES_FILE" "$UDEV_FILE"
+    systemctl daemon-reload 2>/dev/null || true
+    udevadm control --reload-rules 2>/dev/null || true
+
+    if lsmod | grep -qw "$MODNAME"; then
+        modprobe -r "$MODNAME" || true
+    fi
+
+    # Remove all DKMS versions of linuwu-sense / linuwu_sense
+    if command -v dkms >/dev/null 2>&1; then
+        local ver
+        while IFS= read -r ver; do
+            [[ -n "$ver" ]] && dkms remove "$ver" --all 2>/dev/null || true
+        done < <(dkms status 2>/dev/null | awk -F'[,:]' '/linuwu/ {gsub(/ /, "", $1); print $1}' | sort -u)
+    fi
+    rm -rf /usr/src/linuwu-sense-* /usr/src/linuwu_sense-*
+    depmod -a
+
+    if getent group "$GROUPNAME" >/dev/null 2>&1; then
+        gpasswd -d "$target_user" "$GROUPNAME" 2>/dev/null || true
+    fi
+
+    modprobe acer_wmi 2>/dev/null || true
+    echo "Linuwu-Sense uninstalled and stock acer_wmi restored."
+}
+
+cmd_write() {
+    local key="$1"
+    local val="$2"
+    require_root
+
+    local target=""
+    local sense_dir=""
+
+    case "$key" in
+        platform_profile)
+            [[ "$val" =~ ^[a-z0-9-]+$ ]] || die "Invalid profile name."
+            target="$(find_platform_profile_path)" || die "Platform profile sysfs unavailable."
+            ;;
+        fan_speed)
+            [[ "$val" =~ ^([0-9]{1,3}),([0-9]{1,3})$ ]] || die "Invalid fan speed format."
+            local c="${BASH_REMATCH[1]}" g="${BASH_REMATCH[2]}"
+            (( (c == 0 || (c >= 50 && c <= 100)) && (g == 0 || (g >= 50 && g <= 100)) )) \
+                || die "Fan speed must be 0 (Auto) or 50-100%."
+            sense_dir="$(detect_sense_subdir)"
+            [[ -n "$sense_dir" ]] || die "Linuwu-Sense sysfs directory not found."
+            target="$SYSFS_BASE/$sense_dir/fan_speed"
+            ;;
+        battery_limiter|battery_calibration|backlight_timeout|boot_animation_sound|lcd_override)
+            [[ "$val" == "0" || "$val" == "1" ]] || die "Value must be 0 or 1."
+            sense_dir="$(detect_sense_subdir)"
+            [[ -n "$sense_dir" ]] || die "Linuwu-Sense sysfs directory not found."
+            target="$SYSFS_BASE/$sense_dir/$key"
+            ;;
+        usb_charging)
+            [[ "$val" == "0" || "$val" == "10" || "$val" == "20" || "$val" == "30" ]] \
+                || die "usb_charging must be 0, 10, 20, or 30."
+            sense_dir="$(detect_sense_subdir)"
+            [[ -n "$sense_dir" ]] || die "Linuwu-Sense sysfs directory not found."
+            target="$SYSFS_BASE/$sense_dir/usb_charging"
+            ;;
+        four_zone_mode)
+            [[ "$val" =~ ^[0-7],[0-9],[0-9]{1,3},[0-2],[0-9]{1,3},[0-9]{1,3},[0-9]{1,3}$ ]] \
+                || die "Invalid four_zone_mode format."
+            target="$SYSFS_BASE/four_zoned_kb/four_zone_mode"
+            ;;
+        per_zone_mode)
+            [[ "$val" =~ ^[0-9a-fA-F]{6},[0-9a-fA-F]{6},[0-9a-fA-F]{6},[0-9a-fA-F]{6},[0-9]{1,3}$ ]] \
+                || die "Invalid per_zone_mode format."
+            target="$SYSFS_BASE/four_zoned_kb/per_zone_mode"
+            ;;
+        *)
+            die "Disallowed sysfs key: $key"
+            ;;
+    esac
+
+    [[ -e "$target" ]] || die "Target sysfs attribute does not exist: $target"
+    printf '%s\n' "$val" > "$target"
+}
+
+main() {
+    local subcmd="${1:-}"
+    case "$subcmd" in
+        install)
+            [[ $# -eq 3 ]] || die "Usage: opensense-helper install <user> <source_dir>"
+            cmd_install_or_repair "install" "$2" "$3"
+            ;;
+        repair)
+            [[ $# -eq 3 ]] || die "Usage: opensense-helper repair <user> <source_dir>"
+            cmd_install_or_repair "repair" "$2" "$3"
+            ;;
+        load)
+            [[ $# -eq 1 ]] || die "Usage: opensense-helper load"
+            cmd_load
+            ;;
+        uninstall)
+            [[ $# -eq 2 ]] || die "Usage: opensense-helper uninstall <user>"
+            cmd_uninstall "$2"
+            ;;
+        write)
+            [[ $# -eq 3 ]] || die "Usage: opensense-helper write <key> <value>"
+            cmd_write "$2" "$3"
+            ;;
+        *)
+            die "Unknown command. Allowed: install, repair, load, uninstall, write."
+            ;;
+    esac
+}
+
+main "$@"

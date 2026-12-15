@@ -1,0 +1,30 @@
+# Maintainer: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
+pkgname=opensense
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Native GTK4 hardware monitor and control frontend for Acer laptops (Linuwu-Sense)"
+arch=('x86_64')
+url="https://github.com/enthonyaraujo/opensense"
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'glib2' 'polkit')
+makedepends=('meson' 'ninja' 'gcc')
+optdepends=(
+  'dkms: for assisted Linuwu-Sense kernel driver builds'
+  'linux-headers: for compiling Linuwu-Sense against the running kernel'
+  'nvidia-utils: for wake-safe NVIDIA NVML GPU telemetry'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  arch-meson "${pkgname}-${pkgver}" build --libexecdir=lib/opensense
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --destdir "${pkgdir}"
+}
