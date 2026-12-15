@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=OpenSense
+Comment=Monitor and control Acer laptop hardware
+Exec=opensense
+Icon=io.github.enthonyaraujo.opensense
+Terminal=false
+Type=Application
+Categories=System;Monitor;
