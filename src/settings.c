@@ -6,25 +6,25 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct {
-    GtkWidget *win;
+struct SettingsDrawer {
+    GtkWindow *parent_window;
+    GtkWidget *root_panel;
     GtkWidget *stack;
     GtkWidget *tab_btn[3];
 
     /* Hardware tab */
-    GtkWidget *hw_status;
+    GtkWidget *hw_box;
+    GtkWidget *hw_unavailable_lbl;
     GtkWidget *cal_btn;
-    GtkWidget *cal_status;
-    GtkWidget *turbo_label;
-    GtkWidget *ind_cpu_check;
-    GtkWidget *ind_gpu_check;
-    GtkWidget *ind_cpu_spin;
-    GtkWidget *ind_gpu_spin;
-    GtkWidget *ind_apply_btn;
-    GtkWidget *ind_status;
+    GtkWidget *turbo_row;
+    GtkWidget *turbo_lbl;
 
     /* RGB tab */
-    GtkWidget *rgb_notice;
+    GtkWidget *rgb_box;
+    GtkWidget *rgb_empty_box;
+    GtkWidget *rgb_controls_box;
+    GtkWidget *rgb_empty_title;
+    GtkWidget *rgb_empty_desc;
     GtkWidget *rgb_mode;
     GtkWidget *rgb_speed;
     GtkWidget *rgb_bright;
@@ -36,66 +36,45 @@ typedef struct {
     GtkWidget *rgb_zone_entry[4];
     GtkWidget *rgb_zone_bright;
     GtkWidget *rgb_apply_zones;
-    GtkWidget *rgb_status;
 
-    /* Driver & System tab */
+    /* Driver tab */
     GtkWidget *drv_state_lbl;
     GtkWidget *drv_details_lbl;
     GtkWidget *drv_hw_lbl;
     GtkWidget *drv_guidance_lbl;
     GtkWidget *drv_log_lbl;
-    GtkWidget *drv_op_status;
     GtkWidget *btn_install;
     GtkWidget *btn_repair;
     GtkWidget *btn_load;
     GtkWidget *btn_uninstall;
     GtkWidget *btn_refresh_drv;
     GtkWidget *btn_hotkey;
-    GtkWidget *hotkey_status;
 
+    /* State */
     DriverDiagnostics diag;
     SenseSample sample;
     gboolean nvidia_enabled;
     gboolean busy;
+    gboolean open;
     gboolean destroyed;
-    gboolean captured;
+    gboolean cal_confirm_pending;
+    gboolean hw_built;
+    gboolean hw_driver_present;
     gint refcount;
-    GdkPaintable *capture_paintable;
+
     SettingsRefreshCallback on_changed;
+    SettingsToastCallback on_toast;
+    SettingsCloseCallback on_closed;
     gpointer callback_data;
-} SettingsDialog;
+};
 
-static void capture_settings_png(GtkWidget *w, GdkPaintable *paintable, const char *path) {
-    if (!w || !paintable || !path || !*path)
-        return;
-    int width = gtk_widget_get_width(w);
-    int height = gtk_widget_get_height(w);
-    if (width <= 0 || height <= 0)
-        return;
-    GtkSnapshot *snap = gtk_snapshot_new();
-    gdk_paintable_snapshot(paintable, snap, (double)width, (double)height);
-    GskRenderNode *node = gtk_snapshot_free_to_node(snap);
-    if (!node)
-        return;
-    GskRenderer *renderer = gtk_native_get_renderer(GTK_NATIVE(w));
-    if (renderer) {
-        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)width, (float)height);
-        GdkTexture *tex = gsk_renderer_render_texture(renderer, node, &bounds);
-        if (tex) {
-            gdk_texture_save_to_png(tex, path);
-            g_object_unref(tex);
-        }
-    }
-    gsk_render_node_unref(node);
-}
-
-static SettingsDialog *sd_ref(SettingsDialog *sd) {
+static SettingsDrawer *sd_ref(SettingsDrawer *sd) {
     if (sd)
         g_atomic_int_inc(&sd->refcount);
     return sd;
 }
 
-static void sd_unref(SettingsDialog *sd) {
+static void sd_unref(SettingsDrawer *sd) {
     if (sd && g_atomic_int_dec_and_test(&sd->refcount))
         g_free(sd);
 }
@@ -116,109 +95,192 @@ static void s_add(GtkWidget *b, GtkWidget *w) {
     gtk_box_append(GTK_BOX(b), w);
 }
 
-static GtkWidget *s_button(const char *title, const char *klass) {
+static GtkWidget *s_button(const char *title, const char *extra_class) {
     GtkWidget *w = gtk_button_new_with_label(title);
-    if (klass)
-        gtk_widget_add_css_class(w, klass);
+    gtk_widget_add_css_class(w, "os-btn");
+    if (extra_class)
+        gtk_widget_add_css_class(w, extra_class);
     return w;
 }
 
-static void notify_parent_changed(SettingsDialog *sd) {
-    if (sd->on_changed)
+static void emit_toast(SettingsDrawer *sd, const char *text) {
+    if (sd && !sd->destroyed && sd->on_toast && text)
+        sd->on_toast(text, sd->callback_data);
+}
+
+static void notify_parent_changed(SettingsDrawer *sd) {
+    if (sd && !sd->destroyed && sd->on_changed)
         sd->on_changed(sd->callback_data);
 }
 
-/* --- Tab switching --- */
+static void clear_box_children(GtkWidget *box_w) {
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(box_w)) != NULL)
+        gtk_box_remove(GTK_BOX(box_w), child);
+}
 
-static void on_tab_clicked(GtkButton *btn, gpointer data) {
-    SettingsDialog *sd = data;
+static void trigger_slide_anim(GtkWidget *w) {
+    if (!w)
+        return;
+    gtk_widget_remove_css_class(w, "anim-in");
+    gtk_widget_add_css_class(w, "anim-in");
+}
+
+static void select_tab_by_name(SettingsDrawer *sd, const char *name) {
     const char *names[] = {"hardware", "rgb", "driver"};
     for (int i = 0; i < 3; i++) {
-        gboolean active = (GTK_WIDGET(btn) == sd->tab_btn[i]);
+        gboolean active = !g_strcmp0(names[i], name);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sd->tab_btn[i]), active);
-        if (active)
+        if (active) {
+            gtk_widget_add_css_class(sd->tab_btn[i], "on");
             gtk_stack_set_visible_child_name(GTK_STACK(sd->stack), names[i]);
+            GtkWidget *child = gtk_stack_get_child_by_name(GTK_STACK(sd->stack), names[i]);
+            trigger_slide_anim(child);
+        } else {
+            gtk_widget_remove_css_class(sd->tab_btn[i], "on");
+        }
     }
 }
 
-/* --- Async standard hardware option write --- */
+static void on_tab_clicked(GtkButton *btn, gpointer data) {
+    SettingsDrawer *sd = data;
+    const char *names[] = {"hardware", "rgb", "driver"};
+    for (int i = 0; i < 3; i++) {
+        if (GTK_WIDGET(btn) == sd->tab_btn[i]) {
+            select_tab_by_name(sd, names[i]);
+            break;
+        }
+    }
+}
+
+/* --- 1-click Hardware Option Switches (confirm only after driver confirms) --- */
 
 typedef struct {
-    SettingsDialog *sd;
+    SettingsDrawer *sd;
     const char *name;
-    GtkWidget *choice;
-    GtkWidget *status;
-    GtkWidget *apply;
+    const char *label;
+    GtkWidget *btn;
     gboolean usb;
-    int value;
-} OptionWriteJob;
+    int current_val;
+    int next_val;
+} SwitchCtrl;
 
-static void option_write_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable) {
+typedef struct {
+    SettingsDrawer *sd;
+    SwitchCtrl *ctrl;
+    int prev_val;
+    int target_val;
+} SwitchJob;
+
+static void update_switch_visual(SwitchCtrl *c) {
+    if (!c || !GTK_IS_BUTTON(c->btn))
+        return;
+    if (c->usb) {
+        char buf[16];
+        if (c->current_val <= 0)
+            g_strlcpy(buf, "Off", sizeof(buf));
+        else
+            g_snprintf(buf, sizeof(buf), "%d%%", c->current_val);
+        gtk_button_set_label(GTK_BUTTON(c->btn), buf);
+        if (c->current_val > 0)
+            gtk_widget_add_css_class(c->btn, "on");
+        else
+            gtk_widget_remove_css_class(c->btn, "on");
+    } else {
+        gtk_button_set_label(GTK_BUTTON(c->btn), c->current_val ? "On" : "Off");
+        if (c->current_val)
+            gtk_widget_add_css_class(c->btn, "on");
+        else
+            gtk_widget_remove_css_class(c->btn, "on");
+    }
+}
+
+static void switch_write_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable) {
     (void)source;
     (void)cancellable;
-    OptionWriteJob *job = task_data;
+    SwitchJob *job = task_data;
     GError *err = NULL;
-    if (sense_set_option(job->name, job->value, &err))
+    if (sense_set_option(job->ctrl->name, job->target_val, &err))
         g_task_return_boolean(task, TRUE);
     else
         g_task_return_error(task, err);
 }
 
-static void option_write_done(GObject *source, GAsyncResult *res, gpointer data) {
+static void switch_write_done(GObject *source, GAsyncResult *res, gpointer data) {
     (void)source;
-    OptionWriteJob *job = data;
-    SettingsDialog *sd = job->sd;
+    SwitchJob *job = data;
+    SettingsDrawer *sd = job->sd;
     GError *err = NULL;
     gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
-    if (sd && !sd->destroyed) {
-        gtk_label_set_text(GTK_LABEL(job->status), ok ? "Confirmed by driver." : (err ? err->message : "Operation failed."));
-        gtk_widget_set_sensitive(job->apply, TRUE);
-        if (ok)
+
+    if (!sd->destroyed && GTK_IS_WIDGET(job->ctrl->btn)) {
+        gtk_widget_set_sensitive(job->ctrl->btn, TRUE);
+        if (ok) {
+            job->ctrl->current_val = job->target_val;
+            update_switch_visual(job->ctrl);
+            g_autofree char *msg = job->ctrl->usb
+                                       ? g_strdup_printf("%s set to %s", job->ctrl->label,
+                                                         job->target_val ? g_strdup_printf("%d%%", job->target_val) : "Off")
+                                       : g_strdup_printf("%s %s", job->ctrl->label, job->target_val ? "on" : "off");
+            /* avoid nested g_strdup_printf leak */
+            if (job->ctrl->usb) {
+                if (job->target_val > 0) {
+                    g_autofree char *umsg = g_strdup_printf("%s set to %d%%", job->ctrl->label, job->target_val);
+                    emit_toast(sd, umsg);
+                } else {
+                    g_autofree char *umsg = g_strdup_printf("%s off", job->ctrl->label);
+                    emit_toast(sd, umsg);
+                }
+            } else {
+                emit_toast(sd, msg);
+            }
             notify_parent_changed(sd);
+        } else {
+            /* Revert to previous confirmed value on error */
+            job->ctrl->current_val = job->prev_val;
+            update_switch_visual(job->ctrl);
+            emit_toast(sd, err ? err->message : "Failed to apply hardware setting.");
+        }
     }
     g_clear_error(&err);
     sd_unref(sd);
     g_free(job);
 }
 
-typedef struct {
-    SettingsDialog *sd;
-    const char *name;
-    GtkWidget *choice;
-    GtkWidget *status;
-    GtkWidget *apply;
-    gboolean usb;
-} OptionRow;
-
-static void on_option_apply(GtkButton *w, gpointer data) {
-    (void)w;
-    OptionRow *row = data;
-    guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(row->choice));
-    if (idx == GTK_INVALID_LIST_POSITION)
+static void on_switch_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    SwitchCtrl *c = data;
+    if (c->sd->busy)
         return;
 
-    gtk_widget_set_sensitive(row->apply, FALSE);
-    gtk_label_set_text(GTK_LABEL(row->status), "Applying…");
+    int prev = c->current_val;
+    int next;
+    if (c->usb) {
+        if (prev <= 0) next = 10;
+        else if (prev == 10) next = 20;
+        else if (prev == 20) next = 30;
+        else next = 0;
+    } else {
+        next = prev ? 0 : 1;
+    }
 
-    OptionWriteJob *job = g_new0(OptionWriteJob, 1);
-    job->sd = sd_ref(row->sd);
-    job->name = row->name;
-    job->choice = row->choice;
-    job->status = row->status;
-    job->apply = row->apply;
-    job->usb = row->usb;
-    job->value = row->usb ? (int)idx * 10 : (int)idx;
+    gtk_widget_set_sensitive(c->btn, FALSE);
+    SwitchJob *job = g_new0(SwitchJob, 1);
+    job->sd = sd_ref(c->sd);
+    job->ctrl = c;
+    job->prev_val = prev;
+    job->target_val = next;
 
-    GTask *task = g_task_new(NULL, NULL, option_write_done, job);
+    GTask *task = g_task_new(NULL, NULL, switch_write_done, job);
     g_task_set_task_data(task, job, NULL);
-    g_task_run_in_thread(task, option_write_thread);
+    g_task_run_in_thread(task, switch_write_thread);
     g_object_unref(task);
 }
 
-/* --- Battery Calibration with explicit confirmation --- */
+/* --- Battery Calibration (2-click confirm + AC required) --- */
 
 typedef struct {
-    SettingsDialog *sd;
+    SettingsDrawer *sd;
     gboolean start;
 } CalJob;
 
@@ -236,172 +298,189 @@ static void cal_thread(GTask *task, gpointer source, gpointer task_data, GCancel
 static void cal_done(GObject *source, GAsyncResult *res, gpointer data) {
     (void)source;
     CalJob *job = data;
-    SettingsDialog *sd = job->sd;
+    SettingsDrawer *sd = job->sd;
     GError *err = NULL;
     gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
-    if (!sd->destroyed) {
-        gtk_label_set_text(GTK_LABEL(sd->cal_status),
-                           ok ? (job->start ? "Calibration started. Keep AC connected." : "Calibration stopped.")
-                              : (err ? err->message : "Calibration request failed."));
+    if (!sd->destroyed && GTK_IS_BUTTON(sd->cal_btn)) {
+        sd->cal_confirm_pending = FALSE;
         gtk_widget_set_sensitive(sd->cal_btn, TRUE);
         int cur = sense_get_option("battery_calibration");
-        gtk_button_set_label(GTK_BUTTON(sd->cal_btn), cur == 1 ? "Stop Calibration" : "Start Calibration");
-        if (ok)
+        if (cur == 1) {
+            gtk_button_set_label(GTK_BUTTON(sd->cal_btn), "Stop battery calibration");
+            gtk_widget_add_css_class(sd->cal_btn, "on");
+        } else {
+            gtk_button_set_label(GTK_BUTTON(sd->cal_btn), "Calibrate battery");
+            gtk_widget_remove_css_class(sd->cal_btn, "on");
+        }
+        if (ok) {
+            emit_toast(sd, job->start ? "Battery calibration started. Keep AC connected."
+                                      : "Battery calibration stopped.");
             notify_parent_changed(sd);
+        } else {
+            emit_toast(sd, err ? err->message : "Battery calibration failed.");
+        }
     }
     g_clear_error(&err);
     sd_unref(sd);
     g_free(job);
 }
 
-static void launch_calibration(SettingsDialog *sd, gboolean start) {
+static void on_calibration_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    SettingsDrawer *sd = data;
+    int cur = sense_get_option("battery_calibration");
+    if (cur == 1) {
+        gtk_widget_set_sensitive(sd->cal_btn, FALSE);
+        CalJob *job = g_new0(CalJob, 1);
+        job->sd = sd_ref(sd);
+        job->start = FALSE;
+        GTask *task = g_task_new(NULL, NULL, cal_done, job);
+        g_task_set_task_data(task, job, NULL);
+        g_task_run_in_thread(task, cal_thread);
+        g_object_unref(task);
+        return;
+    }
+
+    if (sd->sample.ac == 0) {
+        sd->cal_confirm_pending = FALSE;
+        gtk_button_set_label(GTK_BUTTON(sd->cal_btn), "Calibrate battery");
+        gtk_widget_remove_css_class(sd->cal_btn, "on");
+        emit_toast(sd, "Connect AC power before starting battery calibration.");
+        return;
+    }
+
+    if (!sd->cal_confirm_pending) {
+        sd->cal_confirm_pending = TRUE;
+        gtk_button_set_label(GTK_BUTTON(sd->cal_btn), "Confirm: start battery calibration");
+        gtk_widget_add_css_class(sd->cal_btn, "on");
+        emit_toast(sd, "Click again to confirm full 100%-0%-100% calibration.");
+        return;
+    }
+
     gtk_widget_set_sensitive(sd->cal_btn, FALSE);
-    gtk_label_set_text(GTK_LABEL(sd->cal_status), start ? "Starting calibration…" : "Stopping calibration…");
     CalJob *job = g_new0(CalJob, 1);
     job->sd = sd_ref(sd);
-    job->start = start;
+    job->start = TRUE;
     GTask *task = g_task_new(NULL, NULL, cal_done, job);
     g_task_set_task_data(task, job, NULL);
     g_task_run_in_thread(task, cal_thread);
     g_object_unref(task);
 }
 
-typedef struct {
-    SettingsDialog *sd;
-    GtkWidget *dialog;
-} ConfirmCalData;
+static void rebuild_hardware_tab(SettingsDrawer *sd) {
+    clear_box_children(sd->hw_box);
+    sd->cal_btn = NULL;
+    sd->cal_confirm_pending = FALSE;
 
-static void on_cal_confirm_proceed(GtkButton *btn, gpointer data) {
-    (void)btn;
-    ConfirmCalData *cd = data;
-    SettingsDialog *sd = cd->sd;
-    gtk_window_destroy(GTK_WINDOW(cd->dialog));
-    launch_calibration(sd, TRUE);
-}
+    const char *names[] = {
+        "battery_limiter",
+        "backlight_timeout",
+        "usb_charging",
+        "boot_animation_sound",
+        "lcd_override"
+    };
+    const char *titles[] = {
+        "Battery limit (80%)",
+        "Keyboard light timeout (30s)",
+        "USB charging cutoff",
+        "Boot animation sound",
+        "LCD override"
+    };
+    const char *short_names[] = {
+        "battery limit",
+        "keyboard light timeout",
+        "USB charging cutoff",
+        "boot sound",
+        "LCD override"
+    };
 
-static void on_cal_confirm_cancel(GtkButton *btn, gpointer data) {
-    (void)btn;
-    GtkWidget *dlg = data;
-    gtk_window_destroy(GTK_WINDOW(dlg));
-}
+    gboolean polkit_ok = sense_polkit_available();
+    GString *unavail = g_string_new(NULL);
+    int available_count = 0;
 
-static void on_calibration_clicked(GtkButton *btn, gpointer data) {
-    (void)btn;
-    SettingsDialog *sd = data;
-    int cur = sense_get_option("battery_calibration");
-    if (cur == 1) {
-        launch_calibration(sd, FALSE);
-        return;
+    for (int i = 0; i < 5; i++) {
+        int val = sense_get_option(names[i]);
+        if (val < 0) {
+            if (unavail->len > 0)
+                g_string_append(unavail, ", ");
+            g_string_append(unavail, short_names[i]);
+            continue;
+        }
+        available_count++;
+
+        GtkWidget *row = s_box(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget *lbl = s_label(titles[i], NULL);
+        gtk_widget_set_hexpand(lbl, TRUE);
+        gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+        s_add(row, lbl);
+
+        gboolean can_write = sense_option_writable(names[i]) || polkit_ok;
+        SwitchCtrl *ctrl = g_new0(SwitchCtrl, 1);
+        ctrl->sd = sd;
+        ctrl->name = names[i];
+        ctrl->label = titles[i];
+        ctrl->usb = (i == 2);
+        ctrl->current_val = val;
+        ctrl->btn = s_button("", NULL);
+        update_switch_visual(ctrl);
+        gtk_widget_set_sensitive(ctrl->btn, can_write);
+        g_object_set_data_full(G_OBJECT(ctrl->btn), "sw-ctrl", ctrl, g_free);
+        g_signal_connect(ctrl->btn, "clicked", G_CALLBACK(on_switch_clicked), ctrl);
+        s_add(row, ctrl->btn);
+        s_add(sd->hw_box, row);
     }
 
-    GtkWidget *dlg = gtk_window_new();
-    gtk_widget_add_css_class(dlg, "sense");
-    gtk_window_set_title(GTK_WINDOW(dlg), "Confirm Battery Calibration");
-    gtk_window_set_transient_for(GTK_WINDOW(dlg), GTK_WINDOW(sd->win));
-    gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 200);
+    int cal_val = sense_get_option("battery_calibration");
+    if (cal_val >= 0) {
+        available_count++;
+        gboolean can_write = sense_option_writable("battery_calibration") || polkit_ok;
+        sd->cal_btn = s_button(cal_val == 1 ? "Stop battery calibration" : "Calibrate battery", NULL);
+        if (cal_val == 1)
+            gtk_widget_add_css_class(sd->cal_btn, "on");
+        gtk_widget_set_sensitive(sd->cal_btn, can_write);
+        g_signal_connect(sd->cal_btn, "clicked", G_CALLBACK(on_calibration_clicked), sd);
+        s_add(sd->hw_box, sd->cal_btn);
+    } else {
+        if (unavail->len > 0)
+            g_string_append(unavail, ", ");
+        g_string_append(unavail, "battery calibration");
+    }
 
-    GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_margin_top(root, 16);
-    gtk_widget_set_margin_bottom(root, 16);
-    gtk_widget_set_margin_start(root, 16);
-    gtk_widget_set_margin_end(root, 16);
-    gtk_window_set_child(GTK_WINDOW(dlg), root);
+    if (sd->sample.turbo_available) {
+        GtkWidget *trow = s_box(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget *tl = s_label("Turbo hotkey state", NULL);
+        gtk_widget_set_hexpand(tl, TRUE);
+        s_add(trow, tl);
+        const char *tstate = sd->sample.turbo_state == 1 ? "Turbo" : "Auto";
+        s_add(trow, s_label(tstate, "subtle"));
+        s_add(sd->hw_box, trow);
+    }
 
-    s_add(root, s_label("BATTERY CALIBRATION WARNING", "section"));
-    GtkWidget *txt = s_label(
-        "Battery calibration charges the battery to 100%, discharges it to 0%, and recharges to 100%.\n"
-        "Keep AC power connected throughout the entire process. Do you want to start calibration now?",
-        "subtle");
-    gtk_label_set_wrap(GTK_LABEL(txt), TRUE);
-    s_add(root, txt);
-
-    GtkWidget *btns = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *cancel = s_button("Cancel", "mode");
-    GtkWidget *confirm = s_button("Start Calibration", "action");
-    gtk_widget_set_hexpand(cancel, TRUE);
-    gtk_widget_set_hexpand(confirm, TRUE);
-    s_add(btns, cancel);
-    s_add(btns, confirm);
-    s_add(root, btns);
-
-    ConfirmCalData *cd = g_new0(ConfirmCalData, 1);
-    cd->sd = sd;
-    cd->dialog = dlg;
-    g_object_set_data_full(G_OBJECT(dlg), "cal-confirm", cd, g_free);
-    g_signal_connect(cancel, "clicked", G_CALLBACK(on_cal_confirm_cancel), dlg);
-    g_signal_connect(confirm, "clicked", G_CALLBACK(on_cal_confirm_proceed), cd);
-    gtk_window_present(GTK_WINDOW(dlg));
-}
-
-/* --- Independent Fan Control (Auto or 50-100% per fan) --- */
-
-typedef struct {
-    SettingsDialog *sd;
-    int cpu;
-    int gpu;
-} IndFanJob;
-
-static void ind_fan_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable) {
-    (void)source;
-    (void)cancellable;
-    IndFanJob *job = task_data;
-    GError *err = NULL;
-    if (sense_set_fans(job->cpu, job->gpu, &err))
-        g_task_return_boolean(task, TRUE);
+    if (unavail->len > 0)
+        g_string_append(unavail, ", CoolBoost");
     else
-        g_task_return_error(task, err);
-}
+        g_string_append(unavail, "CoolBoost");
 
-static void ind_fan_done(GObject *source, GAsyncResult *res, gpointer data) {
-    (void)source;
-    IndFanJob *job = data;
-    SettingsDialog *sd = job->sd;
-    GError *err = NULL;
-    gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
-    if (!sd->destroyed) {
-        gtk_label_set_text(GTK_LABEL(sd->ind_status), ok ? "Independent fan targets confirmed." : (err ? err->message : "Failed."));
-        gtk_widget_set_sensitive(sd->ind_apply_btn, TRUE);
-        if (ok)
-            notify_parent_changed(sd);
+    if (available_count == 0 && !sd->sample.driver) {
+        GtkWidget *empty = s_label("Load Linuwu-Sense in the Driver tab to inspect and change hardware switches.", "subtle");
+        gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
+        s_add(sd->hw_box, empty);
     }
-    g_clear_error(&err);
-    sd_unref(sd);
-    g_free(job);
+
+    g_autofree char *summary = g_strdup_printf("Not available on this model: %s.", unavail->str);
+    GtkWidget *unavail_lbl = s_label(summary, "subtle");
+    gtk_label_set_wrap(GTK_LABEL(unavail_lbl), TRUE);
+    s_add(sd->hw_box, unavail_lbl);
+    g_string_free(unavail, TRUE);
+
+    sd->hw_built = TRUE;
+    sd->hw_driver_present = sd->sample.driver;
 }
 
-static void on_ind_fan_toggled(GtkCheckButton *chk, gpointer data) {
-    GtkWidget *spin = data;
-    gtk_widget_set_sensitive(spin, !gtk_check_button_get_active(chk));
-}
-
-static void on_ind_fan_apply(GtkButton *btn, gpointer data) {
-    (void)btn;
-    SettingsDialog *sd = data;
-    int cpu = gtk_check_button_get_active(GTK_CHECK_BUTTON(sd->ind_cpu_check))
-                  ? 0
-                  : gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->ind_cpu_spin));
-    int gpu = gtk_check_button_get_active(GTK_CHECK_BUTTON(sd->ind_gpu_check))
-                  ? 0
-                  : gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->ind_gpu_spin));
-
-    gtk_widget_set_sensitive(sd->ind_apply_btn, FALSE);
-    gtk_label_set_text(GTK_LABEL(sd->ind_status), "Applying fan targets…");
-
-    IndFanJob *job = g_new0(IndFanJob, 1);
-    job->sd = sd_ref(sd);
-    job->cpu = cpu;
-    job->gpu = gpu;
-    GTask *task = g_task_new(NULL, NULL, ind_fan_done, job);
-    g_task_set_task_data(task, job, NULL);
-    g_task_run_in_thread(task, ind_fan_thread);
-    g_object_unref(task);
-}
-
-/* --- Keyboard RGB async apply --- */
+/* --- Keyboard RGB tab (hidden controls when model lacks RGB) --- */
 
 typedef struct {
-    SettingsDialog *sd;
+    SettingsDrawer *sd;
     gboolean per_zone;
     SenseFourZoneRgb fx;
     SensePerZoneRgb zones;
@@ -424,13 +503,13 @@ static void rgb_thread(GTask *task, gpointer source, gpointer task_data, GCancel
 static void rgb_done(GObject *source, GAsyncResult *res, gpointer data) {
     (void)source;
     RgbJob *job = data;
-    SettingsDialog *sd = job->sd;
+    SettingsDrawer *sd = job->sd;
     GError *err = NULL;
     gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
     if (!sd->destroyed) {
-        gtk_label_set_text(GTK_LABEL(sd->rgb_status), ok ? "Keyboard RGB updated." : (err ? err->message : "RGB update failed."));
         gtk_widget_set_sensitive(sd->rgb_apply_fx, TRUE);
         gtk_widget_set_sensitive(sd->rgb_apply_zones, TRUE);
+        emit_toast(sd, ok ? "Keyboard RGB updated" : (err ? err->message : "RGB update failed."));
     }
     g_clear_error(&err);
     sd_unref(sd);
@@ -439,7 +518,7 @@ static void rgb_done(GObject *source, GAsyncResult *res, gpointer data) {
 
 static void on_rgb_fx_apply(GtkButton *btn, gpointer data) {
     (void)btn;
-    SettingsDialog *sd = data;
+    SettingsDrawer *sd = data;
     RgbJob *job = g_new0(RgbJob, 1);
     job->sd = sd_ref(sd);
     job->per_zone = FALSE;
@@ -452,7 +531,6 @@ static void on_rgb_fx_apply(GtkButton *btn, gpointer data) {
     job->fx.blue = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_b));
 
     gtk_widget_set_sensitive(sd->rgb_apply_fx, FALSE);
-    gtk_label_set_text(GTK_LABEL(sd->rgb_status), "Applying lighting effect…");
     GTask *task = g_task_new(NULL, NULL, rgb_done, job);
     g_task_set_task_data(task, job, NULL);
     g_task_run_in_thread(task, rgb_thread);
@@ -461,7 +539,7 @@ static void on_rgb_fx_apply(GtkButton *btn, gpointer data) {
 
 static void on_rgb_zones_apply(GtkButton *btn, gpointer data) {
     (void)btn;
-    SettingsDialog *sd = data;
+    SettingsDrawer *sd = data;
     RgbJob *job = g_new0(RgbJob, 1);
     job->sd = sd_ref(sd);
     job->per_zone = TRUE;
@@ -474,106 +552,127 @@ static void on_rgb_zones_apply(GtkButton *btn, gpointer data) {
     job->zones.brightness = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_zone_bright));
 
     gtk_widget_set_sensitive(sd->rgb_apply_zones, FALSE);
-    gtk_label_set_text(GTK_LABEL(sd->rgb_status), "Applying per-zone colors…");
     GTask *task = g_task_new(NULL, NULL, rgb_done, job);
     g_task_set_task_data(task, job, NULL);
     g_task_run_in_thread(task, rgb_thread);
     g_object_unref(task);
 }
 
-/* --- Driver diagnostics & assisted Polkit actions --- */
+static void sync_rgb_visibility(SettingsDrawer *sd) {
+    gboolean available = sd->sample.rgb_available && !sd->sample.rgb_enek5130_hid;
+    gtk_widget_set_visible(sd->rgb_controls_box, available);
+    gtk_widget_set_visible(sd->rgb_empty_box, !available);
 
-static void update_driver_ui(SettingsDialog *sd) {
+    if (!available) {
+        if (sd->sample.rgb_enek5130_hid) {
+            gtk_label_set_text(GTK_LABEL(sd->rgb_empty_title), "ENEK5130 HID keyboard detected");
+            gtk_label_set_text(GTK_LABEL(sd->rgb_empty_desc),
+                               "On this model, keyboard lighting uses the i2c-HID controller instead of WMI. Use kbrgb via hidraw.");
+        } else {
+            gtk_label_set_text(GTK_LABEL(sd->rgb_empty_title), "This keyboard has no RGB zones");
+            gtk_label_set_text(GTK_LABEL(sd->rgb_empty_desc),
+                               "The driver does not expose four-zone lighting on this model, so there is nothing to adjust here.");
+        }
+        return;
+    }
+
+    gboolean writable = sd->sample.rgb_writable || sense_polkit_available();
+    SenseFourZoneRgb cur_fx = {.mode = 0, .speed = 2, .brightness = 100, .direction = 1, .red = 226, .green = 58, .blue = 66};
+    if (sense_get_four_zone_rgb(&cur_fx)) {
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_mode), (guint)CLAMP(cur_fx.mode, 0, 7));
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_dir), (guint)CLAMP(cur_fx.direction - 1, 0, 1));
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_speed), cur_fx.speed);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_bright), cur_fx.brightness);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_r), cur_fx.red);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_g), cur_fx.green);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_b), cur_fx.blue);
+    }
+
+    SensePerZoneRgb cur_pz = {.zone = {"e23a42", "e23a42", "e23a42", "e23a42"}, .brightness = 100};
+    if (sense_get_per_zone_rgb(&cur_pz)) {
+        for (int i = 0; i < 4; i++)
+            gtk_editable_set_text(GTK_EDITABLE(sd->rgb_zone_entry[i]), cur_pz.zone[i]);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_zone_bright), cur_pz.brightness);
+    }
+    gtk_widget_set_sensitive(sd->rgb_controls_box, writable);
+}
+
+/* --- Driver diagnostics & Polkit actions --- */
+
+static void update_driver_ui(SettingsDrawer *sd) {
     const DriverDiagnostics *d = &sd->diag;
     const SenseSample *s = &sd->sample;
 
-    g_autofree char *state_txt = g_strdup_printf("Status: %s — %s",
+    g_autofree char *state_txt = g_strdup_printf("%s — %s",
                                                  driver_state_label(d->state), d->summary);
     gtk_label_set_text(GTK_LABEL(sd->drv_state_lbl), state_txt);
 
-    const char *sb_str = d->secure_boot == 1 ? "Enabled" : (d->secure_boot == 0 ? "Disabled" : "Unknown");
-    const char *perm_str = d->sysfs_writable ? "Writable"
+    const char *sb_str = d->secure_boot == 1 ? "Secure Boot enabled"
+                         : (d->secure_boot == 0 ? "Secure Boot disabled" : "Secure Boot unknown");
+    const char *dkms_str = d->dkms_installed_for_running_kernel ? "DKMS installed"
+                           : (d->dkms_registered ? "DKMS mismatch" : (d->has_dkms ? "DKMS ready" : "DKMS missing"));
+    const char *perm_str = d->sysfs_writable ? "writable"
                            : (d->user_in_group_config && !d->user_in_group_session)
-                               ? "In linuwu_sense group (re-login needed)"
-                               : "Read-only";
+                               ? "group pending relogin"
+                               : "Polkit / read-only";
 
     g_autofree char *details = g_strdup_printf(
-        "Model: %s (%s) · BIOS %s\n"
-        "Kernel: %s · Headers: %s · DKMS: %s\n"
-        "Module installed: %s · Loaded: %s · acer_wmi conflict: %s\n"
-        "Secure Boot: %s · MOK keys: %s\n"
-        "Sysfs: %s · Acer hwmon: %s · Platform profile: %s\n"
-        "Permissions: %s · Polkit helper: %s\n"
-        "DKMS status: %s",
-        d->product_name, d->vendor, d->bios_version,
-        d->kernel_release,
-        d->has_kernel_headers ? "Present" : "Missing",
-        d->has_dkms ? (d->dkms_installed_for_running_kernel ? "Installed for kernel"
-                       : (d->dkms_registered ? "Registered (mismatch)" : "Available"))
-                    : "Not installed",
-        d->module_installed ? "Yes" : "No",
-        d->module_loaded ? "Yes" : "No",
-        d->acer_wmi_loaded ? "Active" : "Inactive",
-        sb_str,
-        d->mok_keys_present ? "Present" : "Not found",
-        d->sense_sysfs_present ? d->sense_family : "Not present",
-        d->hwmon_acer_present ? "Available" : "Unavailable",
-        d->platform_profile_present ? "Available" : "Unavailable",
-        perm_str,
-        d->helper_available ? "Available" : "Missing",
-        d->dkms_summary[0] ? d->dkms_summary : "None");
+        "Kernel %s, %s, %s, permissions %s, Polkit helper %s",
+        d->kernel_release, dkms_str, sb_str, perm_str,
+        d->helper_available ? "available" : "missing");
     gtk_label_set_text(GTK_LABEL(sd->drv_details_lbl), details);
 
-    const char *dgpu_pm = s->dgpu_power_state == SENSE_GPU_POWER_SUSPENDED ? "Suspended (zero-wake)"
-                          : s->dgpu_power_state == SENSE_GPU_POWER_ACTIVE  ? "Active"
-                                                                           : "Unavailable";
-    char cpu_f[32], igpu_f[32], dgpu_f[32], bat_h[64];
-    if (s->freq_mhz[0] > 0)
-        g_snprintf(cpu_f, sizeof(cpu_f), "%d MHz", s->freq_mhz[0]);
-    else
-        g_strlcpy(cpu_f, "—", sizeof(cpu_f));
-    if (s->igpu_freq_mhz >= 0)
-        g_snprintf(igpu_f, sizeof(igpu_f), "%d MHz", s->igpu_freq_mhz);
-    else
-        g_strlcpy(igpu_f, "—", sizeof(igpu_f));
-    if (s->freq_mhz[1] > 0)
-        g_snprintf(dgpu_f, sizeof(dgpu_f), "%d MHz", s->freq_mhz[1]);
-    else
-        g_strlcpy(dgpu_f, "—", sizeof(dgpu_f));
-    char health_buf[16];
-    if (s->battery_health >= 0)
-        g_snprintf(health_buf, sizeof(health_buf), "%d%%", s->battery_health);
-    else
-        g_strlcpy(health_buf, "—", sizeof(health_buf));
+    char cpu_f[24], igpu_f[24], dgpu_f[24], health_buf[16], bat_line[96];
+    if (s->freq_mhz[0] > 0) g_snprintf(cpu_f, sizeof(cpu_f), "%d MHz", s->freq_mhz[0]);
+    else g_strlcpy(cpu_f, "--", sizeof(cpu_f));
+
+    if (s->igpu_freq_mhz >= 0) g_snprintf(igpu_f, sizeof(igpu_f), "%d MHz", s->igpu_freq_mhz);
+    else g_strlcpy(igpu_f, "--", sizeof(igpu_f));
+
+    if (s->freq_mhz[1] > 0) g_snprintf(dgpu_f, sizeof(dgpu_f), "%d MHz", s->freq_mhz[1]);
+    else g_strlcpy(dgpu_f, "--", sizeof(dgpu_f));
+
+    const char *dgpu_pm = s->dgpu_power_state == SENSE_GPU_POWER_SUSPENDED ? "suspended"
+                          : s->dgpu_power_state == SENSE_GPU_POWER_ACTIVE  ? "active"
+                                                                           : "unavailable";
+
+    if (s->battery_health >= 0) g_snprintf(health_buf, sizeof(health_buf), "%d%%", s->battery_health);
+    else g_strlcpy(health_buf, "--", sizeof(health_buf));
+
     if (s->battery >= 0) {
-        g_snprintf(bat_h, sizeof(bat_h), "%d%% (%s) · Health %s · Cycles %d · %.2fV",
+        g_snprintf(bat_line, sizeof(bat_line), "Battery %d%% (%s), health %s, %d cycles, %.2f V",
                    s->battery,
                    s->battery_status[0] ? s->battery_status : "Unknown",
                    health_buf,
                    s->battery_cycles >= 0 ? s->battery_cycles : 0,
                    s->battery_voltage_mv > 0 ? s->battery_voltage_mv / 1000.0 : 0.0);
     } else {
-        g_strlcpy(bat_h, "Unavailable", sizeof(bat_h));
+        g_strlcpy(bat_line, "Battery unavailable", sizeof(bat_line));
     }
 
     g_autofree char *hw_txt = g_strdup_printf(
-        "CPU: %s (%s)\n"
+        "%s (%s), BIOS %s\n"
         "iGPU: %s (%s)\n"
-        "dGPU: %s · State: %s · Clock: %s · NVML: %s\n"
-        "Battery: %s",
-        s->cpu_name[0] ? s->cpu_name : "Unknown", cpu_f,
+        "dGPU: %s (%s, clock %s, NVML %s)\n"
+        "%s",
+        s->cpu_name[0] ? s->cpu_name : "Unknown CPU", cpu_f, d->bios_version,
         s->has_igpu ? s->igpu_name : "Not detected", igpu_f,
         s->has_dgpu ? s->dgpu_name : "Not detected", dgpu_pm, dgpu_f,
-        sd->nvidia_enabled ? "Auto (wake-safe)" : "Disabled (--no-nvidia)",
-        bat_h);
+        sd->nvidia_enabled ? "wake-safe" : "disabled",
+        bat_line);
     gtk_label_set_text(GTK_LABEL(sd->drv_hw_lbl), hw_txt);
 
     gtk_label_set_text(GTK_LABEL(sd->drv_guidance_lbl), d->guidance);
     gtk_label_set_text(GTK_LABEL(sd->drv_log_lbl),
-                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent linuwu_sense/acer_wmi kernel errors.");
+                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent linuwu_sense or acer_wmi kernel messages.");
 
     gboolean can_act = d->helper_available && !sd->busy && d->is_acer_hardware;
     gboolean has_src = d->source_dir[0] != '\0';
+
+    gtk_widget_set_visible(sd->btn_install, !d->module_loaded && !d->module_installed);
+    gtk_widget_set_visible(sd->btn_load, d->module_installed && !d->module_loaded);
+    gtk_widget_set_visible(sd->btn_uninstall, d->module_loaded || d->module_installed || d->dkms_registered);
+
     gtk_widget_set_sensitive(sd->btn_install, can_act && has_src && !d->module_loaded);
     gtk_widget_set_sensitive(sd->btn_repair, can_act && has_src);
     gtk_widget_set_sensitive(sd->btn_load, can_act && d->module_installed && !d->module_loaded);
@@ -590,55 +689,32 @@ static void diag_thread(GTask *task, gpointer source, gpointer task_data, GCance
     g_task_return_pointer(task, d, g_free);
 }
 
-static gboolean delayed_capture_settings(gpointer data) {
-    SettingsDialog *sd = data;
-    if (!sd->destroyed && !sd->captured) {
-        const char *path = g_getenv("OPENSENSE_CAPTURE_SETTINGS");
-        if (path && *path) {
-            sd->captured = TRUE;
-            capture_settings_png(sd->win, sd->capture_paintable, path);
-            if (g_getenv("OPENSENSE_CAPTURE_QUIT"))
-                gtk_window_close(GTK_WINDOW(sd->win));
-        }
-    }
-    sd_unref(sd);
-    return G_SOURCE_REMOVE;
-}
-
 static void diag_done(GObject *source, GAsyncResult *res, gpointer data) {
     (void)source;
-    SettingsDialog *sd = data;
+    SettingsDrawer *sd = data;
     DriverDiagnostics *d = g_task_propagate_pointer(G_TASK(res), NULL);
     if (d) {
         if (!sd->destroyed) {
             sd->diag = *d;
             update_driver_ui(sd);
-            if (g_getenv("OPENSENSE_CAPTURE_SETTINGS") && !sd->captured)
-                g_timeout_add(350, delayed_capture_settings, sd_ref(sd));
         }
         g_free(d);
     }
     sd_unref(sd);
 }
 
-static void refresh_diagnostics_async(SettingsDialog *sd) {
+static void refresh_diagnostics_async(SettingsDrawer *sd) {
     GTask *task = g_task_new(NULL, NULL, diag_done, sd_ref(sd));
     g_task_run_in_thread(task, diag_thread);
     g_object_unref(task);
 }
 
 typedef struct {
-    SettingsDialog *sd;
+    SettingsDrawer *sd;
     DriverAction action;
     DriverDiagnostics diag_copy;
     char *output;
 } DriverJob;
-
-static void driver_job_free(gpointer p) {
-    DriverJob *j = p;
-    g_free(j->output);
-    g_free(j);
-}
 
 static void driver_action_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable) {
     (void)source;
@@ -654,29 +730,29 @@ static void driver_action_thread(GTask *task, gpointer source, gpointer task_dat
 static void driver_action_done(GObject *source, GAsyncResult *res, gpointer data) {
     (void)source;
     DriverJob *job = data;
-    SettingsDialog *sd = job->sd;
+    SettingsDrawer *sd = job->sd;
     GError *err = NULL;
     gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
 
     if (!sd->destroyed) {
         sd->busy = FALSE;
         if (ok) {
-            gtk_label_set_text(GTK_LABEL(sd->drv_op_status),
-                               job->output && *job->output ? job->output : "Driver operation completed.");
+            emit_toast(sd, "Driver operation completed");
         } else {
-            gtk_label_set_text(GTK_LABEL(sd->drv_op_status),
-                               err ? err->message : "Driver operation failed or cancelled.");
+            emit_toast(sd, err ? err->message : "Driver operation failed or cancelled.");
         }
+        sd->hw_built = FALSE;
         refresh_diagnostics_async(sd);
         notify_parent_changed(sd);
     }
     g_clear_error(&err);
+    g_free(job->output);
     sd_unref(sd);
-    driver_job_free(job);
+    g_free(job);
 }
 
 typedef struct {
-    SettingsDialog *sd;
+    SettingsDrawer *sd;
     DriverAction action;
     GtkWidget *dialog;
 } ConfirmDriverData;
@@ -684,13 +760,13 @@ typedef struct {
 static void on_driver_confirm_proceed(GtkButton *btn, gpointer data) {
     (void)btn;
     ConfirmDriverData *cd = data;
-    SettingsDialog *sd = cd->sd;
+    SettingsDrawer *sd = cd->sd;
     DriverAction act = cd->action;
     gtk_window_destroy(GTK_WINDOW(cd->dialog));
 
     sd->busy = TRUE;
     update_driver_ui(sd);
-    gtk_label_set_text(GTK_LABEL(sd->drv_op_status), "Running privileged operation (check Polkit prompt)…");
+    emit_toast(sd, "Waiting for Polkit authorization…");
 
     DriverJob *job = g_new0(DriverJob, 1);
     job->sd = sd_ref(sd);
@@ -708,13 +784,13 @@ static void on_driver_confirm_cancel(GtkButton *btn, gpointer data) {
     gtk_window_destroy(GTK_WINDOW(data));
 }
 
-static void prompt_driver_action(SettingsDialog *sd, DriverAction action, const char *title) {
+static void prompt_driver_action(SettingsDrawer *sd, DriverAction action, const char *title) {
     GtkWidget *dlg = gtk_window_new();
     gtk_widget_add_css_class(dlg, "sense");
     gtk_window_set_title(GTK_WINDOW(dlg), title);
-    gtk_window_set_transient_for(GTK_WINDOW(dlg), GTK_WINDOW(sd->win));
+    gtk_window_set_transient_for(GTK_WINDOW(dlg), sd->parent_window);
     gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dlg), 500, 260);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 480, 260);
 
     GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_top(root, 16);
@@ -723,15 +799,15 @@ static void prompt_driver_action(SettingsDialog *sd, DriverAction action, const 
     gtk_widget_set_margin_end(root, 16);
     gtk_window_set_child(GTK_WINDOW(dlg), root);
 
-    s_add(root, s_label("AUTHORIZE SYSTEM OPERATION", "section"));
+    s_add(root, s_label("Authorize system operation", "section"));
     g_autofree char *desc = driver_describe_action(action, &sd->diag);
     GtkWidget *lbl = s_label(desc, "subtle");
     gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
     s_add(root, lbl);
 
     GtkWidget *btns = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *cancel = s_button("Cancel", "mode");
-    GtkWidget *proceed = s_button("Authorize & Continue", "action");
+    GtkWidget *cancel = s_button("Cancel", NULL);
+    GtkWidget *proceed = s_button("Authorize & continue", "action");
     gtk_widget_set_hexpand(cancel, TRUE);
     gtk_widget_set_hexpand(proceed, TRUE);
     s_add(btns, cancel);
@@ -750,307 +826,140 @@ static void prompt_driver_action(SettingsDialog *sd, DriverAction action, const 
 
 static void on_btn_install(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install Linuwu-Sense Driver");
+    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install Linuwu-Sense driver");
 }
 
 static void on_btn_repair(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / Rebuild Linuwu-Sense");
+    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild Linuwu-Sense");
 }
 
 static void on_btn_load(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load Linuwu-Sense Module");
+    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load Linuwu-Sense module");
 }
 
 static void on_btn_uninstall(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall Linuwu-Sense Driver");
+    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall Linuwu-Sense driver");
 }
 
 static void on_btn_refresh_drv(GtkButton *b, gpointer data) {
     (void)b;
-    SettingsDialog *sd = data;
-    gtk_label_set_text(GTK_LABEL(sd->drv_op_status), "Refreshing diagnostics…");
+    SettingsDrawer *sd = data;
     refresh_diagnostics_async(sd);
+    emit_toast(sd, "Driver diagnostics refreshed");
 }
 
 static void on_hotkey_clicked(GtkButton *b, gpointer data) {
     (void)b;
-    SettingsDialog *sd = data;
+    SettingsDrawer *sd = data;
     gboolean currently_bound = driver_gnome_hotkey_is_bound();
     GError *err = NULL;
     gboolean ok = driver_gnome_hotkey_set_bound(!currently_bound, &err);
     if (ok) {
         gboolean now_bound = !currently_bound;
         gtk_button_set_label(GTK_BUTTON(sd->btn_hotkey),
-                             now_bound ? "Unbind NitroSense Key" : "Bind NitroSense Key (XF86Launch1)");
-        gtk_label_set_text(GTK_LABEL(sd->hotkey_status),
-                           now_bound ? "Bound XF86Launch1 (NitroSense key) to OpenSense in GNOME."
-                                     : "Removed GNOME NitroSense keybinding.");
+                             now_bound ? "Unbind NitroSense key" : "Bind NitroSense key");
+        if (now_bound)
+            gtk_widget_add_css_class(sd->btn_hotkey, "on");
+        else
+            gtk_widget_remove_css_class(sd->btn_hotkey, "on");
+        emit_toast(sd, now_bound ? "NitroSense key bound to OpenSense" : "NitroSense key unbound");
     } else {
-        gtk_label_set_text(GTK_LABEL(sd->hotkey_status), err ? err->message : "Failed to update shortcut.");
+        emit_toast(sd, err ? err->message : "Failed to update shortcut.");
     }
     g_clear_error(&err);
 }
 
-/* --- Build tabs --- */
-
-static GtkWidget *build_hardware_tab(SettingsDialog *sd) {
-    GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 10);
-    s_add(root, s_label("HARDWARE SETTINGS", "section"));
-
-    const char *names[] = {
-        "battery_limiter",
-        "backlight_timeout",
-        "usb_charging",
-        "boot_animation_sound",
-        "lcd_override"
-    };
-    const char *titles[] = {
-        "Battery limit (80%)",
-        "Keyboard light timeout (30s)",
-        "USB charging cutoff",
-        "Boot animation sound",
-        "LCD override"
-    };
-    gboolean polkit_ok = sense_polkit_available();
-
-    for (int i = 0; i < 5; i++) {
-        GtkWidget *row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *title = s_label(titles[i], NULL);
-        gtk_widget_set_hexpand(title, TRUE);
-        s_add(row, title);
-
-        int value = sense_get_option(names[i]);
-        if (value < 0) {
-            s_add(row, s_label("Unavailable on this model", "subtle"));
-            s_add(root, row);
-            continue;
-        }
-
-        const char *toggle[] = {"Off", "On", NULL};
-        const char *usb[] = {"Off", "10%", "20%", "30%", NULL};
-        GtkWidget *choice = gtk_drop_down_new_from_strings(i == 2 ? usb : toggle);
-        guint sel = (i == 2) ? (guint)(value / 10) : (guint)CLAMP(value, 0, 1);
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(choice), sel);
-        GtkWidget *apply = s_button("Apply", "action");
-        s_add(row, choice);
-        s_add(row, apply);
-        s_add(root, row);
-
-        gboolean direct_w = sense_option_writable(names[i]);
-        gboolean can_write = direct_w || polkit_ok;
-        GtkWidget *status = s_label(direct_w ? "" : (polkit_ok ? "Requires Polkit auth" : "Read only"), "subtle");
-        gtk_label_set_wrap(GTK_LABEL(status), TRUE);
-        s_add(root, status);
-
-        OptionRow *orow = g_new0(OptionRow, 1);
-        orow->sd = sd;
-        orow->name = names[i];
-        orow->choice = choice;
-        orow->status = status;
-        orow->apply = apply;
-        orow->usb = (i == 2);
-        g_object_set_data_full(G_OBJECT(apply), "option-row", orow, g_free);
-        g_signal_connect(apply, "clicked", G_CALLBACK(on_option_apply), orow);
-        gtk_widget_set_sensitive(choice, can_write);
-        gtk_widget_set_sensitive(apply, can_write);
-    }
-
-    /* Battery calibration (with explicit confirmation) */
-    GtkWidget *cal_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *cal_title = s_label("Battery calibration", NULL);
-    gtk_widget_set_hexpand(cal_title, TRUE);
-    s_add(cal_row, cal_title);
-    int cal_val = sense_get_option("battery_calibration");
-    if (cal_val >= 0) {
-        gboolean direct_w = sense_option_writable("battery_calibration");
-        gboolean can_write = direct_w || polkit_ok;
-        sd->cal_btn = s_button(cal_val == 1 ? "Stop Calibration" : "Start Calibration", "action");
-        gtk_widget_set_sensitive(sd->cal_btn, can_write);
-        g_signal_connect(sd->cal_btn, "clicked", G_CALLBACK(on_calibration_clicked), sd);
-        s_add(cal_row, sd->cal_btn);
-        s_add(root, cal_row);
-        sd->cal_status = s_label(cal_val == 1 ? "Calibration currently active (keep AC plugged in)."
-                                              : "Requires AC power and explicit confirmation.",
-                                 "subtle");
-        gtk_label_set_wrap(GTK_LABEL(sd->cal_status), TRUE);
-        s_add(root, sd->cal_status);
-    } else {
-        s_add(cal_row, s_label("Unavailable on this model", "subtle"));
-        s_add(root, cal_row);
-    }
-
-    /* Turbo Mode & CoolBoost (honest capability reporting) */
-    GtkWidget *turbo_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *turbo_t = s_label("Turbo hotkey state", NULL);
-    gtk_widget_set_hexpand(turbo_t, TRUE);
-    s_add(turbo_row, turbo_t);
-    const char *turbo_txt = sd->sample.turbo_available
-                                ? (sd->sample.turbo_state == 1 ? "Active (Turbo)" : "Inactive (Auto)")
-                                : "Not exposed (use Thermal Profile)";
-    sd->turbo_label = s_label(turbo_txt, "subtle");
-    s_add(turbo_row, sd->turbo_label);
-    s_add(root, turbo_row);
-
-    GtkWidget *cb_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *cb_t = s_label("CoolBoost", NULL);
-    gtk_widget_set_hexpand(cb_t, TRUE);
-    s_add(cb_row, cb_t);
-    s_add(cb_row, s_label("Unavailable (not exposed by Linuwu-Sense)", "subtle"));
-    s_add(root, cb_row);
-
-    /* Independent CPU / GPU Fan Auto-or-Custom */
-    s_add(root, s_label("INDEPENDENT FAN TARGETS", "section"));
-    gboolean fan_can = sd->sample.fan_writable || (sd->sample.fan_available && polkit_ok);
-    GtkWidget *ind_row = s_box(GTK_ORIENTATION_HORIZONTAL, 10);
-
-    sd->ind_cpu_check = gtk_check_button_new_with_label("CPU Auto");
-    sd->ind_cpu_spin = gtk_spin_button_new_with_range(50, 100, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->ind_cpu_spin), sd->sample.fan[0] >= 50 ? sd->sample.fan[0] : 70);
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(sd->ind_cpu_check), sd->sample.fan[0] == 0);
-    gtk_widget_set_sensitive(sd->ind_cpu_spin, fan_can && sd->sample.fan[0] != 0);
-    gtk_widget_set_sensitive(sd->ind_cpu_check, fan_can);
-    g_signal_connect(sd->ind_cpu_check, "toggled", G_CALLBACK(on_ind_fan_toggled), sd->ind_cpu_spin);
-
-    sd->ind_gpu_check = gtk_check_button_new_with_label("GPU Auto");
-    sd->ind_gpu_spin = gtk_spin_button_new_with_range(50, 100, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->ind_gpu_spin), sd->sample.fan[1] >= 50 ? sd->sample.fan[1] : 70);
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(sd->ind_gpu_check), sd->sample.fan[1] == 0);
-    gtk_widget_set_sensitive(sd->ind_gpu_spin, fan_can && sd->sample.fan[1] != 0);
-    gtk_widget_set_sensitive(sd->ind_gpu_check, fan_can);
-    g_signal_connect(sd->ind_gpu_check, "toggled", G_CALLBACK(on_ind_fan_toggled), sd->ind_gpu_spin);
-
-    sd->ind_apply_btn = s_button("Apply", "action");
-    gtk_widget_set_sensitive(sd->ind_apply_btn, fan_can);
-    g_signal_connect(sd->ind_apply_btn, "clicked", G_CALLBACK(on_ind_fan_apply), sd);
-
-    s_add(ind_row, sd->ind_cpu_check);
-    s_add(ind_row, sd->ind_cpu_spin);
-    s_add(ind_row, sd->ind_gpu_check);
-    s_add(ind_row, sd->ind_gpu_spin);
-    s_add(ind_row, sd->ind_apply_btn);
-    s_add(root, ind_row);
-
-    sd->ind_status = s_label(fan_can ? "Allows one fan in Auto (0) and the other in Custom (50–100%)."
-                                     : "Fan control unavailable (driver not loaded or read-only).",
-                             "subtle");
-    gtk_label_set_wrap(GTK_LABEL(sd->ind_status), TRUE);
-    s_add(root, sd->ind_status);
-
-    return root;
+static void on_close_clicked(GtkButton *b, gpointer data) {
+    (void)b;
+    settings_drawer_close(data);
 }
 
-static GtkWidget *build_rgb_tab(SettingsDialog *sd) {
-    GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 10);
-    s_add(root, s_label("FOUR-ZONE KEYBOARD RGB", "section"));
+/* --- Build tabs --- */
 
-    gboolean available = sd->sample.rgb_available && !sd->sample.rgb_enek5130_hid;
-    gboolean writable = sd->sample.rgb_writable || (available && sense_polkit_available());
+static GtkWidget *build_rgb_tab(SettingsDrawer *sd) {
+    sd->rgb_box = s_box(GTK_ORIENTATION_VERTICAL, 12);
 
-    const char *notice_txt;
-    if (sd->sample.rgb_enek5130_hid) {
-        notice_txt = "ENEK5130 i2c-HID RGB controller detected. WMI RGB writes are ignored on this firmware; use hidraw tooling (kbrgb) for keyboard lighting.";
-    } else if (!sd->sample.rgb_available) {
-        notice_txt = "Unavailable on this model — Linuwu-Sense does not expose four_zoned_kb (e.g. single-color white backlight or driver not loaded).";
-    } else {
-        notice_txt = "Four-zone RGB keyboard detected via Linuwu-Sense.";
-    }
-    sd->rgb_notice = s_label(notice_txt, "subtle");
-    gtk_label_set_wrap(GTK_LABEL(sd->rgb_notice), TRUE);
-    s_add(root, sd->rgb_notice);
+    /* Unavailable summary */
+    sd->rgb_empty_box = s_box(GTK_ORIENTATION_VERTICAL, 8);
+    sd->rgb_empty_title = s_label("This keyboard has no RGB zones", "device");
+    gtk_label_set_wrap(GTK_LABEL(sd->rgb_empty_title), TRUE);
+    sd->rgb_empty_desc = s_label("", "subtle");
+    gtk_label_set_wrap(GTK_LABEL(sd->rgb_empty_desc), TRUE);
+    s_add(sd->rgb_empty_box, sd->rgb_empty_title);
+    s_add(sd->rgb_empty_box, sd->rgb_empty_desc);
+    s_add(sd->rgb_box, sd->rgb_empty_box);
 
-    SenseFourZoneRgb cur_fx = {.mode = 0, .speed = 2, .brightness = 100, .direction = 1, .red = 226, .green = 58, .blue = 66};
-    if (available)
-        sense_get_four_zone_rgb(&cur_fx);
+    /* Full 4-zone controls (shown only when hardware exposes four_zoned_kb) */
+    sd->rgb_controls_box = s_box(GTK_ORIENTATION_VERTICAL, 10);
+    s_add(sd->rgb_controls_box, s_label("Lighting effect", "section"));
 
     const char *modes[] = {"Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Meteor", "Twinkling", NULL};
-    const char *dirs[] = {"Right → Left", "Left → Right", NULL};
+    const char *dirs[] = {"Right to left", "Left to right", NULL};
 
-    GtkWidget *fx_row1 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    s_add(fx_row1, s_label("Effect", NULL));
+    GtkWidget *r1 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
     sd->rgb_mode = gtk_drop_down_new_from_strings(modes);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_mode), (guint)CLAMP(cur_fx.mode, 0, 7));
-    s_add(fx_row1, sd->rgb_mode);
-    s_add(fx_row1, s_label("Direction", NULL));
+    gtk_widget_set_hexpand(sd->rgb_mode, TRUE);
     sd->rgb_dir = gtk_drop_down_new_from_strings(dirs);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_dir), (guint)CLAMP(cur_fx.direction - 1, 0, 1));
-    s_add(fx_row1, sd->rgb_dir);
-    s_add(root, fx_row1);
+    gtk_widget_set_hexpand(sd->rgb_dir, TRUE);
+    s_add(r1, sd->rgb_mode);
+    s_add(r1, sd->rgb_dir);
+    s_add(sd->rgb_controls_box, r1);
 
-    GtkWidget *fx_row2 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    s_add(fx_row2, s_label("Speed", NULL));
+    GtkWidget *r2 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
+    s_add(r2, s_label("Speed", "subtle"));
     sd->rgb_speed = gtk_spin_button_new_with_range(0, 9, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_speed), cur_fx.speed);
-    s_add(fx_row2, sd->rgb_speed);
-    s_add(fx_row2, s_label("Brightness", NULL));
+    s_add(r2, sd->rgb_speed);
+    s_add(r2, s_label("Brightness", "subtle"));
     sd->rgb_bright = gtk_spin_button_new_with_range(0, 100, 5);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_bright), cur_fx.brightness);
-    s_add(fx_row2, sd->rgb_bright);
-    s_add(root, fx_row2);
+    s_add(r2, sd->rgb_bright);
+    s_add(sd->rgb_controls_box, r2);
 
-    GtkWidget *fx_row3 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    s_add(fx_row3, s_label("R", NULL));
+    GtkWidget *r3 = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
+    s_add(r3, s_label("RGB", "subtle"));
     sd->rgb_r = gtk_spin_button_new_with_range(0, 255, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_r), cur_fx.red);
-    s_add(fx_row3, sd->rgb_r);
-    s_add(fx_row3, s_label("G", NULL));
     sd->rgb_g = gtk_spin_button_new_with_range(0, 255, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_g), cur_fx.green);
-    s_add(fx_row3, sd->rgb_g);
-    s_add(fx_row3, s_label("B", NULL));
     sd->rgb_b = gtk_spin_button_new_with_range(0, 255, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_b), cur_fx.blue);
-    s_add(fx_row3, sd->rgb_b);
-    sd->rgb_apply_fx = s_button("Apply Effect", "action");
+    s_add(r3, sd->rgb_r);
+    s_add(r3, sd->rgb_g);
+    s_add(r3, sd->rgb_b);
+    s_add(sd->rgb_controls_box, r3);
+
+    sd->rgb_apply_fx = s_button("Apply effect", "action");
     g_signal_connect(sd->rgb_apply_fx, "clicked", G_CALLBACK(on_rgb_fx_apply), sd);
-    s_add(fx_row3, sd->rgb_apply_fx);
-    s_add(root, fx_row3);
+    s_add(sd->rgb_controls_box, sd->rgb_apply_fx);
 
-    /* Per-zone hex RGB */
-    s_add(root, s_label("PER-ZONE COLORS (HEX RRGGBB)", "section"));
-    SensePerZoneRgb cur_pz = {.zone = {"e23a42", "e23a42", "e23a42", "e23a42"}, .brightness = 100};
-    if (available)
-        sense_get_per_zone_rgb(&cur_pz);
-
-    GtkWidget *z_row = s_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    s_add(sd->rgb_controls_box, s_label("Per-zone colors (hex)", "section"));
+    GtkWidget *zrow = s_box(GTK_ORIENTATION_HORIZONTAL, 6);
     for (int i = 0; i < 4; i++) {
         sd->rgb_zone_entry[i] = gtk_entry_new();
         gtk_entry_set_max_length(GTK_ENTRY(sd->rgb_zone_entry[i]), 7);
-        gtk_editable_set_width_chars(GTK_EDITABLE(sd->rgb_zone_entry[i]), 8);
-        gtk_editable_set_text(GTK_EDITABLE(sd->rgb_zone_entry[i]), cur_pz.zone[i]);
-        s_add(z_row, sd->rgb_zone_entry[i]);
+        gtk_editable_set_width_chars(GTK_EDITABLE(sd->rgb_zone_entry[i]), 7);
+        gtk_widget_set_hexpand(sd->rgb_zone_entry[i], TRUE);
+        s_add(zrow, sd->rgb_zone_entry[i]);
     }
+    s_add(sd->rgb_controls_box, zrow);
+
+    GtkWidget *zb_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
+    s_add(zb_row, s_label("Zone brightness", "subtle"));
     sd->rgb_zone_bright = gtk_spin_button_new_with_range(0, 100, 5);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_zone_bright), cur_pz.brightness);
-    s_add(z_row, sd->rgb_zone_bright);
-    sd->rgb_apply_zones = s_button("Apply Zones", "action");
+    s_add(zb_row, sd->rgb_zone_bright);
+    sd->rgb_apply_zones = s_button("Apply zones", "action");
+    gtk_widget_set_hexpand(sd->rgb_apply_zones, TRUE);
     g_signal_connect(sd->rgb_apply_zones, "clicked", G_CALLBACK(on_rgb_zones_apply), sd);
-    s_add(z_row, sd->rgb_apply_zones);
-    s_add(root, z_row);
+    s_add(zb_row, sd->rgb_apply_zones);
+    s_add(sd->rgb_controls_box, zb_row);
 
-    sd->rgb_status = s_label("", "message");
-    gtk_label_set_wrap(GTK_LABEL(sd->rgb_status), TRUE);
-    s_add(root, sd->rgb_status);
-
-    GtkWidget *rgb_controls[] = {
-        sd->rgb_mode, sd->rgb_dir, sd->rgb_speed, sd->rgb_bright,
-        sd->rgb_r, sd->rgb_g, sd->rgb_b, sd->rgb_apply_fx,
-        sd->rgb_zone_entry[0], sd->rgb_zone_entry[1], sd->rgb_zone_entry[2], sd->rgb_zone_entry[3],
-        sd->rgb_zone_bright, sd->rgb_apply_zones
-    };
-    for (size_t i = 0; i < G_N_ELEMENTS(rgb_controls); i++)
-        gtk_widget_set_sensitive(rgb_controls[i], writable);
-
-    return root;
+    s_add(sd->rgb_box, sd->rgb_controls_box);
+    return sd->rgb_box;
 }
 
-static GtkWidget *build_driver_tab(SettingsDialog *sd) {
+static GtkWidget *build_driver_tab(SettingsDrawer *sd) {
     GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 10);
 
-    s_add(root, s_label("LINUWU-SENSE DRIVER DIAGNOSTICS", "section"));
-    sd->drv_state_lbl = s_label("Inspecting driver and kernel state…", "device");
+    sd->drv_state_lbl = s_label("Inspecting driver state…", "device");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_state_lbl), TRUE);
     s_add(root, sd->drv_state_lbl);
 
@@ -1059,129 +968,180 @@ static GtkWidget *build_driver_tab(SettingsDialog *sd) {
     gtk_label_set_selectable(GTK_LABEL(sd->drv_details_lbl), TRUE);
     s_add(root, sd->drv_details_lbl);
 
-    sd->drv_guidance_lbl = s_label("", "message");
-    gtk_label_set_wrap(GTK_LABEL(sd->drv_guidance_lbl), TRUE);
-    s_add(root, sd->drv_guidance_lbl);
-
-    GtkWidget *actions = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    sd->btn_install = s_button("Install Driver", "action");
-    sd->btn_repair = s_button("Repair / Rebuild", "mode");
-    sd->btn_load = s_button("Load Module", "mode");
-    sd->btn_uninstall = s_button("Uninstall", "mode");
-    sd->btn_refresh_drv = s_button("Refresh", "mode");
-    g_signal_connect(sd->btn_install, "clicked", G_CALLBACK(on_btn_install), sd);
-    g_signal_connect(sd->btn_repair, "clicked", G_CALLBACK(on_btn_repair), sd);
-    g_signal_connect(sd->btn_load, "clicked", G_CALLBACK(on_btn_load), sd);
-    g_signal_connect(sd->btn_uninstall, "clicked", G_CALLBACK(on_btn_uninstall), sd);
-    g_signal_connect(sd->btn_refresh_drv, "clicked", G_CALLBACK(on_btn_refresh_drv), sd);
-    s_add(actions, sd->btn_install);
-    s_add(actions, sd->btn_repair);
-    s_add(actions, sd->btn_load);
-    s_add(actions, sd->btn_uninstall);
-    s_add(actions, sd->btn_refresh_drv);
-    s_add(root, actions);
-
-    sd->drv_op_status = s_label("", "subtle");
-    gtk_label_set_wrap(GTK_LABEL(sd->drv_op_status), TRUE);
-    s_add(root, sd->drv_op_status);
-
-    s_add(root, s_label("HARDWARE & SYSTEM TELEMETRY", "section"));
-    sd->drv_hw_lbl = s_label("Reading hardware telemetry…", "subtle");
+    sd->drv_hw_lbl = s_label("Reading telemetry…", "subtle");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_hw_lbl), TRUE);
     gtk_label_set_selectable(GTK_LABEL(sd->drv_hw_lbl), TRUE);
     s_add(root, sd->drv_hw_lbl);
 
-    s_add(root, s_label("NITROSENSE PHYSICAL KEY", "section"));
-    GtkWidget *hk_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
+    sd->drv_guidance_lbl = s_label("", "warn-text");
+    gtk_label_set_wrap(GTK_LABEL(sd->drv_guidance_lbl), TRUE);
+    s_add(root, sd->drv_guidance_lbl);
+
+    /* Action buttons (all driver maintenance operations preserved) */
+    sd->btn_install = s_button("Install driver", "action");
+    sd->btn_load = s_button("Load module", "action");
+    sd->btn_repair = s_button("Repair / rebuild", NULL);
+    sd->btn_uninstall = s_button("Uninstall driver", NULL);
+    sd->btn_refresh_drv = s_button("Refresh diagnostics", NULL);
+
+    g_signal_connect(sd->btn_install, "clicked", G_CALLBACK(on_btn_install), sd);
+    g_signal_connect(sd->btn_load, "clicked", G_CALLBACK(on_btn_load), sd);
+    g_signal_connect(sd->btn_repair, "clicked", G_CALLBACK(on_btn_repair), sd);
+    g_signal_connect(sd->btn_uninstall, "clicked", G_CALLBACK(on_btn_uninstall), sd);
+    g_signal_connect(sd->btn_refresh_drv, "clicked", G_CALLBACK(on_btn_refresh_drv), sd);
+
+    s_add(root, sd->btn_install);
+    s_add(root, sd->btn_load);
+    s_add(root, sd->btn_repair);
+
+    GtkWidget *row_misc = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_hexpand(sd->btn_uninstall, TRUE);
+    gtk_widget_set_hexpand(sd->btn_refresh_drv, TRUE);
+    s_add(row_misc, sd->btn_uninstall);
+    s_add(row_misc, sd->btn_refresh_drv);
+    s_add(root, row_misc);
+
     gboolean hk_supported = driver_gnome_hotkey_supported();
     gboolean hk_bound = hk_supported && driver_gnome_hotkey_is_bound();
-    sd->btn_hotkey = s_button(hk_bound ? "Unbind NitroSense Key" : "Bind NitroSense Key (XF86Launch1)", "mode");
+    sd->btn_hotkey = s_button(hk_bound ? "Unbind NitroSense key" : "Bind NitroSense key", NULL);
+    if (hk_bound)
+        gtk_widget_add_css_class(sd->btn_hotkey, "on");
     gtk_widget_set_sensitive(sd->btn_hotkey, hk_supported);
+    if (!hk_supported)
+        gtk_widget_set_tooltip_text(sd->btn_hotkey, "Map XF86Launch1 to 'opensense' in your desktop settings.");
     g_signal_connect(sd->btn_hotkey, "clicked", G_CALLBACK(on_hotkey_clicked), sd);
-    s_add(hk_row, sd->btn_hotkey);
-    s_add(root, hk_row);
-    sd->hotkey_status = s_label(
-        hk_supported
-            ? (hk_bound ? "NitroSense key (XF86Launch1 / KEY_PROG1) is bound to OpenSense."
-                        : "Bind the hardware NitroSense key (XF86Launch1) to launch/focus OpenSense on GNOME.")
-            : "Configure your desktop environment to map XF86Launch1 (KEY_PROG1) to 'opensense'.",
-        "subtle");
-    gtk_label_set_wrap(GTK_LABEL(sd->hotkey_status), TRUE);
-    s_add(root, sd->hotkey_status);
+    s_add(root, sd->btn_hotkey);
 
-    s_add(root, s_label("KERNEL DIAGNOSTIC LOG", "section"));
+    GtkWidget *expander = gtk_expander_new("Kernel diagnostic log");
     sd->drv_log_lbl = s_label("Checking kernel logs…", "subtle");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_log_lbl), TRUE);
     gtk_label_set_selectable(GTK_LABEL(sd->drv_log_lbl), TRUE);
-    s_add(root, sd->drv_log_lbl);
+    gtk_expander_set_child(GTK_EXPANDER(expander), sd->drv_log_lbl);
+    s_add(root, expander);
 
     return root;
 }
 
-static void on_settings_destroy(GtkWidget *w, gpointer data) {
-    (void)w;
-    SettingsDialog *sd = data;
-    sd->destroyed = TRUE;
-    g_clear_object(&sd->capture_paintable);
-    sd_unref(sd);
-}
+/* --- Public Drawer API --- */
 
-void settings_window_present(GtkWindow *parent,
-                             const SenseSample *current_sample,
-                             gboolean nvidia_enabled,
-                             SettingsRefreshCallback on_hardware_changed,
-                             gpointer callback_data) {
-    SettingsDialog *sd = g_new0(SettingsDialog, 1);
+SettingsDrawer *settings_drawer_create(GtkWindow *parent_window,
+                                       gboolean nvidia_enabled,
+                                       SettingsRefreshCallback on_hardware_changed,
+                                       SettingsToastCallback on_toast,
+                                       SettingsCloseCallback on_closed,
+                                       gpointer callback_data) {
+    SettingsDrawer *sd = g_new0(SettingsDrawer, 1);
     sd->refcount = 1;
-    if (current_sample)
-        sd->sample = *current_sample;
+    sd->parent_window = parent_window;
     sd->nvidia_enabled = nvidia_enabled;
     sd->on_changed = on_hardware_changed;
+    sd->on_toast = on_toast;
+    sd->on_closed = on_closed;
     sd->callback_data = callback_data;
 
-    sd->win = gtk_window_new();
-    gtk_widget_add_css_class(sd->win, "sense");
-    gtk_window_set_title(GTK_WINDOW(sd->win), "OpenSense · Settings");
-    gtk_window_set_transient_for(GTK_WINDOW(sd->win), parent);
-    gtk_window_set_modal(GTK_WINDOW(sd->win), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(sd->win), 660, 560);
-    g_signal_connect(sd->win, "destroy", G_CALLBACK(on_settings_destroy), sd);
+    sd->root_panel = s_box(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_add_css_class(sd->root_panel, "drawer");
+    gtk_widget_set_halign(sd->root_panel, GTK_ALIGN_END);
+    gtk_widget_set_vexpand(sd->root_panel, TRUE);
+    gtk_widget_set_size_request(sd->root_panel, 440, -1);
+    gtk_widget_set_visible(sd->root_panel, FALSE);
 
-    GtkWidget *scroll = gtk_scrolled_window_new();
-    gtk_window_set_child(GTK_WINDOW(sd->win), scroll);
+    GtkWidget *head = s_box(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *title = s_label("Settings", "drawer-title");
+    gtk_widget_set_hexpand(title, TRUE);
+    GtkWidget *close_btn = s_button("Close", NULL);
+    g_signal_connect(close_btn, "clicked", G_CALLBACK(on_close_clicked), sd);
+    s_add(head, title);
+    s_add(head, close_btn);
+    s_add(sd->root_panel, head);
 
-    GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_margin_top(root, 16);
-    gtk_widget_set_margin_bottom(root, 16);
-    gtk_widget_set_margin_start(root, 18);
-    gtk_widget_set_margin_end(root, 18);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), root);
-
-    GtkWidget *tabs = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    const char *tab_titles[] = {"Hardware", "Keyboard RGB", "Driver & System"};
+    GtkWidget *tabs = s_box(GTK_ORIENTATION_HORIZONTAL, 6);
+    const char *tab_titles[] = {"Hardware", "Keyboard RGB", "Driver"};
     for (int i = 0; i < 3; i++) {
         sd->tab_btn[i] = gtk_toggle_button_new_with_label(tab_titles[i]);
-        gtk_widget_add_css_class(sd->tab_btn[i], "mode");
+        gtk_widget_add_css_class(sd->tab_btn[i], "os-btn");
         gtk_widget_set_hexpand(sd->tab_btn[i], TRUE);
         g_signal_connect(sd->tab_btn[i], "clicked", G_CALLBACK(on_tab_clicked), sd);
         s_add(tabs, sd->tab_btn[i]);
     }
-    s_add(root, tabs);
+    s_add(sd->root_panel, tabs);
+
+    GtkWidget *scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(scroll, TRUE);
+    s_add(sd->root_panel, scroll);
 
     sd->stack = gtk_stack_new();
-    gtk_stack_add_named(GTK_STACK(sd->stack), build_hardware_tab(sd), "hardware");
+    sd->hw_box = s_box(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_stack_add_named(GTK_STACK(sd->stack), sd->hw_box, "hardware");
     gtk_stack_add_named(GTK_STACK(sd->stack), build_rgb_tab(sd), "rgb");
     gtk_stack_add_named(GTK_STACK(sd->stack), build_driver_tab(sd), "driver");
-    s_add(root, sd->stack);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), sd->stack);
 
-    /* If driver is not operational, open directly on Driver & System tab to guide user */
-    int initial_tab = (!sd->sample.driver) ? 2 : 0;
-    const char *names[] = {"hardware", "rgb", "driver"};
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sd->tab_btn[initial_tab]), TRUE);
-    gtk_stack_set_visible_child_name(GTK_STACK(sd->stack), names[initial_tab]);
+    return sd;
+}
 
-    if (g_getenv("OPENSENSE_CAPTURE_SETTINGS"))
-        sd->capture_paintable = gtk_widget_paintable_new(sd->win);
-    gtk_window_present(GTK_WINDOW(sd->win));
+GtkWidget *settings_drawer_widget(SettingsDrawer *sd) {
+    return sd ? sd->root_panel : NULL;
+}
+
+void settings_drawer_open_tab(SettingsDrawer *sd, const SenseSample *current_sample, const char *tab_name) {
+    if (!sd || sd->destroyed)
+        return;
+    if (current_sample)
+        sd->sample = *current_sample;
+
+    rebuild_hardware_tab(sd);
+    sync_rgb_visibility(sd);
+
+    const char *target = tab_name ? tab_name : (sd->sample.driver ? "hardware" : "driver");
+    select_tab_by_name(sd, target);
+
+    sd->open = TRUE;
+    gtk_widget_set_visible(sd->root_panel, TRUE);
+    trigger_slide_anim(sd->root_panel);
     refresh_diagnostics_async(sd);
+}
+
+void settings_drawer_open(SettingsDrawer *sd, const SenseSample *current_sample) {
+    settings_drawer_open_tab(sd, current_sample, NULL);
+}
+
+void settings_drawer_update_sample(SettingsDrawer *sd, const SenseSample *current_sample) {
+    if (!sd || sd->destroyed || !current_sample)
+        return;
+    gboolean driver_changed = (sd->sample.driver != current_sample->driver);
+    sd->sample = *current_sample;
+    if (sd->open && (!sd->hw_built || driver_changed)) {
+        rebuild_hardware_tab(sd);
+        sync_rgb_visibility(sd);
+    }
+}
+
+void settings_drawer_close(SettingsDrawer *sd) {
+    if (!sd || sd->destroyed || !sd->open)
+        return;
+    sd->open = FALSE;
+    sd->cal_confirm_pending = FALSE;
+    gtk_widget_set_visible(sd->root_panel, FALSE);
+    if (sd->on_closed)
+        sd->on_closed(sd->callback_data);
+}
+
+gboolean settings_drawer_is_open(SettingsDrawer *sd) {
+    return sd && sd->open;
+}
+
+void settings_drawer_set_width(SettingsDrawer *sd, int window_width) {
+    if (!sd || sd->destroyed || !sd->root_panel)
+        return;
+    int w = (window_width > 0 && window_width < 460) ? MAX(280, window_width) : 440;
+    gtk_widget_set_size_request(sd->root_panel, w, -1);
+}
+
+void settings_drawer_destroy(SettingsDrawer *sd) {
+    if (!sd)
+        return;
+    sd->destroyed = TRUE;
+    sd_unref(sd);
 }
