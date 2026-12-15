@@ -1,5 +1,5 @@
 Name:           opensense
-Version:        0.2.0
+Version:        0.1.0
 Release:        2%{?dist}
 Summary:        Native GTK4 hardware monitor and control frontend for Acer laptops
 
@@ -72,9 +72,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %{_prefix}/lib/systemd/user/opensense-power.service
 
 %changelog
-* Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-2
+* Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.1.0-2
 - Install the Linuwu-Sense DKMS module with OpenSense.
 
-* Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-1
+* Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.1.0-1
 - Complete Linuwu-Sense integration, async worker threads, wake-safe NVIDIA detection,
   modern and legacy platform-profile support, RGB controls, and Polkit helper.
