@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=OpenSense Nitro shortcut
+Exec="@LIBEXECDIR@/opensense-nitro-shortcut"
+OnlyShowIn=GNOME;
+NoDisplay=true

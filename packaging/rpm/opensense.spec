@@ -60,6 +60,8 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %doc README.md
 %{_bindir}/opensense
 %{_libexecdir}/opensense-helper
+%{_libexecdir}/opensense-nitro-shortcut
+%{_sysconfdir}/xdg/autostart/opensense-nitro-shortcut.desktop
 %{_libexecdir}/opensense-driver-package
 %{_prefix}/src/opensense-linuwu-sense-%{version}
 %{_prefix}/lib/modprobe.d/opensense-linuwu-sense.conf
