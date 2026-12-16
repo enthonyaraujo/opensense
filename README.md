@@ -29,6 +29,10 @@
   - Non-blocking worker threads (`GTask`) keep the GTK4 main loop responsive.
   - Automatically pauses polling when minimized/hidden and handles suspend/resume via `systemd-logind` (`PrepareForSleep`).
 
+## Installation
+
+Download Linux (`x86_64`) packages — `.deb`, `.rpm`, `.pkg.tar.zst`, `.tar.gz` and `SHA256SUMS` — from [GitHub Releases](https://github.com/enthonyaraujo/opensense/releases).
+
 ## Clone & Build
 
 Clone with the pinned `Linuwu-Sense` submodule:
