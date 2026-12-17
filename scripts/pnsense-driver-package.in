@@ -155,6 +155,18 @@ sync_driver() {
     retire_legacy
 }
 
+ensure_permissions() {
+    local module="$1" rules=/etc/tmpfiles.d/pnsense.conf
+    # An upgrade can leave Linuwu-Sense loaded until reboot. Revisit the
+    # managed group once PNSense is running, even if rules already exist.
+    if [[ ! -f "$rules" ]] ||
+       { [[ "$module" == pnsense ]] &&
+         grep -qsFx '# Managed by PNSense Driver (linuwu_sense)' "$rules"; }; then
+        "$helper" migrate || return
+    fi
+    "$helper" permissions
+}
+
 activate_driver() {
     supported_hardware || return 0
     if [[ -d /sys/module/pnsense || -d /sys/module/opensense || -d /sys/module/linuwu_sense ]]; then
@@ -169,8 +181,9 @@ activate_driver() {
                 return 0
             fi
         fi
-        if [[ ! -f /etc/tmpfiles.d/pnsense.conf ]]; then "$helper" migrate; fi
-        "$helper" permissions
+        local active_module=legacy
+        if [[ -d /sys/module/pnsense ]]; then active_module=pnsense; fi
+        ensure_permissions "$active_module"
         return
     fi
     local module=pnsense
@@ -199,8 +212,7 @@ activate_driver() {
         report "Module activation failed. Check the kernel log and Secure Boot signing."
         return 1
     fi
-    if [[ "$module" == pnsense && ! -f /etc/tmpfiles.d/pnsense.conf ]]; then "$helper" migrate; fi
-    "$helper" permissions
+    ensure_permissions "$module"
 }
 
 start_driver_service() {

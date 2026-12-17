@@ -241,7 +241,7 @@ typedef struct {
 
 static void draw_series(cairo_t *cr, const App *a, const int values[HISTORY],
                         const PlotBounds *plot, gboolean temperature) {
-    const GdkRGBA color = temperature ? (GdkRGBA){OS_RGB(RED), 1}
+    const GdkRGBA color = temperature ? (GdkRGBA){OS_RGB(TEMPERATURE), 1}
                                      : (GdkRGBA){OS_RGB(AMBER), 1};
     double step = (plot->right - plot->left) / (HISTORY - 1);
     unsigned oldest = (a->head + HISTORY - a->count) % HISTORY;
@@ -1442,8 +1442,10 @@ static void activate(GtkApplication *application, gpointer data) {
                          G_CALLBACK(on_animations_setting_changed), a);
     }
 
+    theme_select(sense_is_predator());
     GtkCssProvider *cssp = gtk_css_provider_new();
-    g_autofree char *full_css = g_strconcat(PNSENSE_PALETTE_CSS, PNSENSE_CSS_1, PNSENSE_CSS_2, NULL);
+    g_autofree char *palette_css = theme_css();
+    g_autofree char *full_css = g_strconcat(palette_css, PNSENSE_CSS_1, PNSENSE_CSS_2, NULL);
 #if GTK_CHECK_VERSION(4, 12, 0)
     gtk_css_provider_load_from_string(cssp, full_css);
 #else
@@ -1499,7 +1501,9 @@ static void activate(GtkApplication *application, gpointer data) {
     GtkWidget *identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(identity, "identity");
     GtkWidget *brand = os_label(NULL, "brand");
-    gtk_label_set_markup(GTK_LABEL(brand), "PN<span foreground=\"" OS_COLOR_STRING(OS_COLOR_RED) "\">Sense</span>");
+    g_autofree char *brand_markup = g_strdup_printf(
+        "PN<span foreground=\"#%06x\">Sense</span>", theme_color(THEME_COLOR_ACCENT));
+    gtk_label_set_markup(GTK_LABEL(brand), brand_markup);
     os_add(identity, brand);
     a->header_subtitle = os_label("Detecting hardware…", "subtle");
     gtk_label_set_ellipsize(GTK_LABEL(a->header_subtitle), PANGO_ELLIPSIZE_END);

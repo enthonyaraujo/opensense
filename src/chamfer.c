@@ -82,7 +82,7 @@ static GdkTexture *build_frame(int width, int height, int scale) {
     cairo_fill(cr);
 
     /* Strike in the title rail, cut on the same 45° axis as the frame. */
-    cairo_set_source_rgb(cr, OS_RGB(RED));
+    cairo_set_source_rgb(cr, OS_RGB(ACCENT));
     cairo_move_to(cr, 15, 15);
     cairo_line_to(cr, 22, 15);
     cairo_line_to(cr, 22, 21);

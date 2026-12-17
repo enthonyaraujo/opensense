@@ -165,6 +165,25 @@ static char *find_sense_dir(char *family_out, size_t family_sz) {
     return NULL;
 }
 
+gboolean sense_is_predator(void) {
+    g_autofree char *vendor = read_sys_text("/sys/class/dmi/id/sys_vendor");
+    if (vendor && *vendor && g_ascii_strncasecmp(vendor, "acer", 4) != 0)
+        return FALSE;
+
+    g_autofree char *product = read_sys_text("/sys/class/dmi/id/product_name");
+    g_autofree char *family = read_sys_text("/sys/class/dmi/id/product_family");
+    g_autofree char *identity = g_strjoin(" ", product ? product : "", family ? family : "", NULL);
+    g_autofree char *lowercase = g_ascii_strdown(identity, -1);
+    if (strstr(lowercase, "predator"))
+        return TRUE;
+    if (strstr(lowercase, "nitro"))
+        return FALSE;
+
+    char driver_family[32];
+    g_autofree char *dir = find_sense_dir(driver_family, sizeof(driver_family));
+    return dir && g_str_equal(driver_family, "predator_sense");
+}
+
 static char *sense_attribute_path(const char *name) {
     g_autofree char *dir = find_sense_dir(NULL, 0);
     if (!dir)

@@ -2,10 +2,15 @@
 
 Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops on Linux, powered by **PNSense Driver**, based on [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense).
 
-![PNSense dashboard](docs/images/pnsense.png)
+## Nitro and Predator themes
+
+| Nitro | Predator |
+| --- | --- |
+| ![PNSense Nitro dashboard with orange accents and red temperatures](docs/images/pnsense.png) | ![PNSense Predator dashboard with cyan accents on dark blue](docs/images/pnsense-predator.png) |
 
 ## Features
 
+- **Automatic theme**: Orange accents and temperature indicators on Nitro and cyan on dark blue on Predator. PNSense uses the laptop's DMI identity and falls back to the driver family when needed.
 - **Fan control**: Auto, Max, and Custom modes with real CPU and GPU RPM telemetry.
 - **Monitoring**: CPU and GPU temperature, load, frequency, and history charts (with wake-safe NVIDIA NVML).
 - **Power plan**: Separate AC and Battery profiles with persistence and automatic switching on power change. [NVIDIA and Eco adjustments](docs/gpu-profiles.md) are available on verified hardware.
@@ -27,7 +32,7 @@ Install the PNSense package directly. PNSense 0.1.0 starts a new version series 
 
 If `opensense` or `linuwu_sense` is already loaded, the app can continue using it until reboot. **Settings → Driver** identifies the active driver. After reboot, check `lsmod | grep '^pnsense '` and `dkms status pnsense-driver`. If the build failed, install matching kernel headers and use **Repair / Rebuild**.
 
-The installer preserves the GID and membership when renaming a recognized hardware group. It keeps the previous group if the new name is taken. Only managed permission rules and package-owned DKMS registrations are migrated. Independent Linuwu-Sense installations are left intact. Review any custom startup rules that explicitly load an old module.
+The installer preserves the GID and membership when renaming a recognized hardware group. If Linuwu-Sense is still in use during installation, the PNSense Driver service retries the rename at boot after switching modules. It keeps the previous group if the new name is taken. Only managed permission rules and package-owned DKMS registrations are migrated. Independent Linuwu-Sense installations are left intact. Review any custom startup rules that explicitly load an old module.
 
 ## Build from Source
 
