@@ -13,6 +13,7 @@ ExclusiveArch:  x86_64
 BuildRequires:  gcc
 BuildRequires:  meson >= 0.61
 BuildRequires:  ninja-build
+BuildRequires:  patch
 BuildRequires:  pkgconfig(gtk4) >= 4.8
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gio-2.0)

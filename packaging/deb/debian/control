@@ -5,6 +5,7 @@ Maintainer: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13),
                meson (>= 0.61),
                ninja-build,
+               patch,
                pkg-config,
                libgtk-4-dev (>= 4.8),
                libglib2.0-dev

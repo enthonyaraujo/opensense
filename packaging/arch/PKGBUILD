@@ -7,7 +7,7 @@ arch=('x86_64')
 url="https://github.com/enthonyaraujo/opensense"
 license=('GPL-3.0-or-later' 'GPL-3.0-only')
 depends=('gtk4' 'glib2' 'polkit' 'dkms' 'linux-headers')
-makedepends=('meson' 'ninja' 'gcc' 'git')
+makedepends=('meson' 'ninja' 'gcc' 'git' 'patch')
 optdepends=(
   'nvidia-utils: for wake-safe NVIDIA NVML GPU telemetry'
 )

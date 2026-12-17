@@ -124,8 +124,17 @@ if get_option('package_driver')
     'drivers/Linuwu-Sense/LICENSE',
     install_dir: dkms_source_dir,
   )
-  install_data(
-    'drivers/Linuwu-Sense/src/linuwu_sense.c',
+  # Explicit ordering and dependencies keep this reproducible across packages.
+  linuwu_patches = files()
+  custom_target(
+    'linuwu-sense-patched-source',
+    input: files('drivers/Linuwu-Sense/src/linuwu_sense.c') + linuwu_patches,
+    output: 'linuwu_sense.c',
+    command: [
+      find_program('sh'), files('packaging/dkms/apply-patches.sh'),
+      find_program('patch'), '@OUTPUT@', '@INPUT@',
+    ],
+    install: true,
     install_dir: dkms_source_dir / 'src',
   )
   configure_file(

@@ -39,6 +39,10 @@ Build dependencies:
 
 When installing from source without a distribution package, use **Settings -> Driver & System** inside the app to install and load `Linuwu-Sense` (requires `dkms` and kernel headers).
 
+## Patches to Linuwu-Sense
+
+Native packages apply the [OpenSense patch series](packaging/dkms/patches/) to a build copy of the pinned [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) source. DKMS receives that C source.
+
 ## License
 
 - OpenSense: GPL-3.0-or-later ([LICENSE](LICENSE))
