@@ -40,7 +40,9 @@ struct SettingsDrawer {
     /* Driver tab */
     GtkWidget *drv_state_lbl;
     GtkWidget *drv_details_lbl;
-    GtkWidget *drv_hw_lbl;
+    GtkWidget *drv_hw_values[6];
+    GtkWidget *drv_extra_fans_key;
+    GtkWidget *drv_summary_lbl;
     GtkWidget *drv_guidance_lbl;
     GtkWidget *drv_log_lbl;
     GtkWidget *btn_install;
@@ -462,7 +464,7 @@ static void rebuild_hardware_tab(SettingsDrawer *sd) {
         g_string_append(unavail, "CoolBoost");
 
     if (available_count == 0 && !sd->sample.driver) {
-        GtkWidget *empty = s_label("Load Linuwu-Sense in the Driver tab to inspect and change hardware switches.", "subtle");
+        GtkWidget *empty = s_label("Load OpenSense Driver in the Driver tab to inspect and change hardware switches.", "subtle");
         gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
         s_add(sd->hw_box, empty);
     }
@@ -603,9 +605,8 @@ static void update_driver_ui(SettingsDrawer *sd) {
     const DriverDiagnostics *d = &sd->diag;
     const SenseSample *s = &sd->sample;
 
-    g_autofree char *state_txt = g_strdup_printf("%s — %s",
-                                                 driver_state_label(d->state), d->summary);
-    gtk_label_set_text(GTK_LABEL(sd->drv_state_lbl), state_txt);
+    gtk_label_set_text(GTK_LABEL(sd->drv_state_lbl), driver_state_label(d->state));
+    gtk_label_set_text(GTK_LABEL(sd->drv_summary_lbl), d->summary);
 
     const char *sb_str = d->secure_boot == 1 ? "Secure Boot enabled"
                          : (d->secure_boot == 0 ? "Secure Boot disabled" : "Secure Boot unknown");
@@ -617,7 +618,7 @@ static void update_driver_ui(SettingsDrawer *sd) {
                                : "Polkit / read-only";
 
     g_autofree char *details = g_strdup_printf(
-        "Kernel %s, %s, %s, permissions %s, Polkit helper %s",
+        "Kernel %s\n%s · %s\nPermissions %s · Polkit helper %s",
         d->kernel_release, dkms_str, sb_str, perm_str,
         d->helper_available ? "available" : "missing");
     gtk_label_set_text(GTK_LABEL(sd->drv_details_lbl), details);
@@ -640,31 +641,40 @@ static void update_driver_ui(SettingsDrawer *sd) {
     else g_strlcpy(health_buf, "--", sizeof(health_buf));
 
     if (s->battery >= 0) {
-        g_snprintf(bat_line, sizeof(bat_line), "Battery %d%% (%s), health %s, %d cycles, %.2f V",
+        g_snprintf(bat_line, sizeof(bat_line), "%d%% (%s) · health %s · %d cycles · %.2f V",
                    s->battery,
                    s->battery_status[0] ? s->battery_status : "Unknown",
                    health_buf,
                    s->battery_cycles >= 0 ? s->battery_cycles : 0,
                    s->battery_voltage_mv > 0 ? s->battery_voltage_mv / 1000.0 : 0.0);
     } else {
-        g_strlcpy(bat_line, "Battery unavailable", sizeof(bat_line));
+        g_strlcpy(bat_line, "Unavailable", sizeof(bat_line));
     }
 
-    g_autofree char *hw_txt = g_strdup_printf(
-        "%s (%s), BIOS %s\n"
-        "iGPU: %s (%s)\n"
-        "dGPU: %s (%s, clock %s, NVML %s)\n"
-        "%s",
-        s->cpu_name[0] ? s->cpu_name : "Unknown CPU", cpu_f, d->bios_version,
-        s->has_igpu ? s->igpu_name : "Not detected", igpu_f,
+    char sys2[32] = "", gpu2[32] = "";
+    if (d->sys2_rpm >= 0)
+        g_snprintf(sys2, sizeof(sys2), "SYS2 %d RPM", d->sys2_rpm);
+    if (d->gpu2_rpm >= 0)
+        g_snprintf(gpu2, sizeof(gpu2), "GPU2 %d RPM", d->gpu2_rpm);
+
+    g_autofree char *cpu = g_strdup_printf("%s (%s)",
+        s->cpu_name[0] ? s->cpu_name : "Unknown CPU", cpu_f);
+    g_autofree char *igpu = g_strdup_printf("%s (%s)",
+        s->has_igpu ? s->igpu_name : "Not detected", igpu_f);
+    g_autofree char *dgpu = g_strdup_printf("%s\n%s · %s · NVML %s",
         s->has_dgpu ? s->dgpu_name : "Not detected", dgpu_pm, dgpu_f,
-        sd->nvidia_enabled ? "wake-safe" : "disabled",
-        bat_line);
-    gtk_label_set_text(GTK_LABEL(sd->drv_hw_lbl), hw_txt);
+        sd->nvidia_enabled ? "wake-safe" : "disabled");
+    g_autofree char *fans = g_strdup_printf("%s%s%s", sys2,
+        *sys2 && *gpu2 ? " · " : "", gpu2);
+    const char *values[] = {cpu, igpu, dgpu, d->bios_version, bat_line, fans};
+    for (gsize i = 0; i < G_N_ELEMENTS(values); i++)
+        gtk_label_set_text(GTK_LABEL(sd->drv_hw_values[i]), values[i]);
+    gtk_widget_set_visible(sd->drv_extra_fans_key, *fans != '\0');
+    gtk_widget_set_visible(sd->drv_hw_values[5], *fans != '\0');
 
     gtk_label_set_text(GTK_LABEL(sd->drv_guidance_lbl), d->guidance);
     gtk_label_set_text(GTK_LABEL(sd->drv_log_lbl),
-                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent linuwu_sense or acer_wmi kernel messages.");
+                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent OpenSense Driver or acer_wmi kernel messages.");
 
     gboolean can_act = d->helper_available && !sd->busy && d->is_acer_hardware;
     gboolean has_src = d->source_dir[0] != '\0';
@@ -826,22 +836,22 @@ static void prompt_driver_action(SettingsDrawer *sd, DriverAction action, const 
 
 static void on_btn_install(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install Linuwu-Sense driver");
+    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install OpenSense Driver");
 }
 
 static void on_btn_repair(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild Linuwu-Sense");
+    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild OpenSense Driver");
 }
 
 static void on_btn_load(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load Linuwu-Sense module");
+    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load OpenSense Driver");
 }
 
 static void on_btn_uninstall(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall Linuwu-Sense driver");
+    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall OpenSense Driver");
 }
 
 static void on_btn_refresh_drv(GtkButton *b, gpointer data) {
@@ -968,23 +978,53 @@ static GtkWidget *build_rgb_tab(SettingsDrawer *sd) {
 static GtkWidget *build_driver_tab(SettingsDrawer *sd) {
     GtkWidget *root = s_box(GTK_ORIENTATION_VERTICAL, 10);
 
+    GtkWidget *status = s_box(GTK_ORIENTATION_VERTICAL, 5);
+    gtk_widget_add_css_class(status, "driver-card");
+    s_add(root, status);
     sd->drv_state_lbl = s_label("Inspecting driver state…", "driver-state");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_state_lbl), TRUE);
-    s_add(root, sd->drv_state_lbl);
+    s_add(status, sd->drv_state_lbl);
+
+    sd->drv_summary_lbl = s_label("", NULL);
+    gtk_label_set_wrap(GTK_LABEL(sd->drv_summary_lbl), TRUE);
+    s_add(status, sd->drv_summary_lbl);
 
     sd->drv_details_lbl = s_label("", "subtle");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_details_lbl), TRUE);
     gtk_label_set_selectable(GTK_LABEL(sd->drv_details_lbl), TRUE);
-    s_add(root, sd->drv_details_lbl);
+    s_add(status, sd->drv_details_lbl);
 
-    sd->drv_hw_lbl = s_label("Reading telemetry…", "subtle");
-    gtk_label_set_wrap(GTK_LABEL(sd->drv_hw_lbl), TRUE);
-    gtk_label_set_selectable(GTK_LABEL(sd->drv_hw_lbl), TRUE);
-    s_add(root, sd->drv_hw_lbl);
-
-    sd->drv_guidance_lbl = s_label("", "warn-text");
+    sd->drv_guidance_lbl = s_label("", "subtle");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_guidance_lbl), TRUE);
-    s_add(root, sd->drv_guidance_lbl);
+    s_add(status, sd->drv_guidance_lbl);
+
+    GtkWidget *hardware = s_box(GTK_ORIENTATION_VERTICAL, 7);
+    gtk_widget_add_css_class(hardware, "driver-card");
+    s_add(root, hardware);
+    s_add(hardware, s_label("Hardware", "section-title"));
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 5);
+    s_add(hardware, grid);
+
+    const char *labels[] = {"CPU", "iGPU", "dGPU", "BIOS", "Battery", "Fans"};
+    for (gsize i = 0; i < G_N_ELEMENTS(labels); i++) {
+        GtkWidget *key = s_label(labels[i], "subtle");
+        gtk_widget_set_valign(key, GTK_ALIGN_START);
+        GtkWidget *value = s_label(i == 0 ? "Reading telemetry…" : "", NULL);
+        gtk_label_set_wrap(GTK_LABEL(value), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(value), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_selectable(GTK_LABEL(value), TRUE);
+        gtk_widget_set_hexpand(value, TRUE);
+        gtk_grid_attach(GTK_GRID(grid), key, 0, i, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), value, 1, i, 1, 1);
+        sd->drv_hw_values[i] = value;
+        if (i == G_N_ELEMENTS(labels) - 1) {
+            sd->drv_extra_fans_key = key;
+            gtk_widget_set_visible(key, FALSE);
+            gtk_widget_set_visible(value, FALSE);
+        }
+    }
 
     /* Action buttons (all driver maintenance operations preserved) */
     sd->btn_install = s_button("Install driver", "action");

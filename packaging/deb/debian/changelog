@@ -1,3 +1,9 @@
+opensense (0.2.0-3) unstable; urgency=medium
+
+  * Migrate packaged installations to OpenSense Driver.
+
+ -- Enthony Araujo <enthonyaraujo@users.noreply.github.com>  Thu, 17 Dec 2026 12:00:00 -0300
+
 opensense (0.2.0-2) unstable; urgency=medium
 
   * Install the Linuwu-Sense DKMS module with OpenSense.

@@ -2,12 +2,15 @@
 # Lifecycle of the driver shipped by the native OpenSense package.
 set -euo pipefail
 
-dkms_module="opensense-linuwu-sense"
+dkms_module="opensense-driver"
+native="@NATIVE@"
+source_dir="@DRIVER_SOURCE@"
+helper="$(dirname -- "${BASH_SOURCE[0]}")/opensense-helper"
 dkms_version="@VERSION@"
 driver="$dkms_module/$dkms_version"
 
 report() {
-    printf 'OpenSense driver: %s\n' "$*" >&2
+    printf 'OpenSense Driver: %s\n' "$*" >&2
 }
 
 supported_hardware() {
@@ -22,12 +25,87 @@ supported_hardware() {
     esac
 }
 
+# Only retire registrations owned by previous OpenSense packages. Standalone
+# Linuwu-Sense may have the same .ko name, but has a different DKMS namespace.
+retire_legacy() {
+    local entry version src created failed=0
+    for entry in /var/lib/dkms/opensense-linuwu-sense/*; do
+        [[ -d "$entry" && ! -L "$entry" ]] || continue
+        version="${entry##*/}"
+        [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || continue
+        src="/usr/src/opensense-linuwu-sense-$version"
+        if [[ "$(readlink "$entry/source")" != "$src" || -L "$src" || -L "$src/dkms.conf" ]]; then
+            report "Preserving unexpected DKMS source for $entry."
+            continue
+        fi
+        # RPM may already have removed the old sources. DKMS refuses to
+        # unregister a dangling source link, so supply just its old metadata.
+        created=0
+        if [[ ! -e "$src" && ! -L "$src" ]]; then
+            mkdir "$src"
+            created=1
+            cat > "$src/dkms.conf" <<EOF
+PACKAGE_NAME="opensense-linuwu-sense"
+PACKAGE_VERSION="$version"
+BUILT_MODULE_NAME[0]="linuwu_sense"
+BUILT_MODULE_LOCATION[0]="src"
+DEST_MODULE_LOCATION[0]="/kernel/drivers/platform/x86"
+EOF
+        fi
+        if ! dkms remove "opensense-linuwu-sense/$version" --all; then
+            report "Could not retire $entry. Keeping the registration for repair."
+            failed=1
+        fi
+        if (( created )); then
+            rm -f -- "$src/dkms.conf"
+            rmdir -- "$src"
+        fi
+    done
+    return "$failed"
+}
+
+retire_boot_files() {
+    local load=/etc/modules-load.d/linuwu_sense.conf
+    local blacklist=/etc/modprobe.d/blacklist-acer_wmi.conf
+    local unit=/etc/systemd/system/linuwu_sense.service expected_unit
+    # Never disable a custom unit or an administrator's blacklist.
+    if [[ -f "$load" && ! -L "$load" ]] &&
+        [[ "$(<"$load")" == $'# Load linuwu_sense at boot\nlinuwu_sense' ]]; then
+        expected_unit=$(cat <<'EOF'
+[Unit]
+Description=Unload linuwu_sense at shutdown
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStop=/sbin/rmmod linuwu_sense
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        )
+        if [[ -f "$unit" && ! -L "$unit" && "$(sed 's/[[:blank:]]*$//' "$unit")" == "$expected_unit" ]]; then
+            systemctl disable linuwu_sense.service || return 1
+            mv -b -- "$unit" "$unit.opensense-backup"
+        fi
+        if [[ -f "$blacklist" && ! -L "$blacklist" ]] &&
+            [[ "$(<"$blacklist")" == $'# Blacklist stock acer_wmi to prevent conflict with linuwu_sense\nblacklist acer_wmi' ]]; then
+            mv -b -- "$blacklist" "$blacklist.opensense-backup"
+        fi
+        mv -b -- "$load" "$load.opensense-backup"
+    fi
+}
+
 sync_driver() {
     local slot kernel status ready=0 failed=0
     status="$(dkms status "$driver")" || return
     if [[ -z "$status" ]]; then
         # Register even when the next kernel/headers are installed in a later transaction.
-        dkms add "$driver" || return
+        if [[ "$native" == yes ]]; then
+            dkms add "$driver"
+        else
+            dkms add "$source_dir"
+        fi
     fi
 
     for slot in /lib/modules/*; do
@@ -44,10 +122,6 @@ sync_driver() {
         if [[ "$status" == *": installed"* ]]; then
             continue
         fi
-        if modinfo -k "$kernel" linuwu_sense >/dev/null 2>&1; then
-            report "Keeping the existing Linuwu-Sense module for $kernel."
-            continue
-        fi
         if ! dkms install "$driver" -k "$kernel"; then
             report "DKMS could not install the module for $kernel."
             failed=1
@@ -57,15 +131,49 @@ sync_driver() {
         report "No installed Linux 6.14+ kernel with matching headers was found."
         return 1
     fi
-    return "$failed"
+    (( failed == 0 )) || return 1
+    "$helper" migrate
+    if [[ "$native" == no ]]; then
+        systemctl daemon-reload
+        systemctl enable opensense-driver.service
+    fi
+    # Keep previous boot support for kernels that still lack a replacement.
+    for slot in /lib/modules/*; do
+        kernel="${slot##*/}"
+        if modinfo -k "$kernel" linuwu_sense >/dev/null 2>&1 &&
+           ! modinfo -k "$kernel" opensense >/dev/null 2>&1; then
+            report "Keeping the legacy module until headers are available for $kernel."
+            return 0
+        fi
+    done
+    retire_boot_files
+    retire_legacy
 }
 
 activate_driver() {
     supported_hardware || return 0
-    [[ ! -d /sys/module/linuwu_sense ]] || return 0
-    if ! modinfo linuwu_sense >/dev/null 2>&1; then
-        report "No Linuwu-Sense module is installed for $(uname -r)."
-        return 1
+    if [[ -d /sys/module/opensense || -d /sys/module/linuwu_sense ]]; then
+        if [[ -d /sys/module/linuwu_sense ]]; then
+            if modinfo opensense >/dev/null 2>&1; then
+                report "Linuwu-Sense is active. Reboot to switch to OpenSense Driver."
+            else
+                report "Linuwu-Sense is active. Build OpenSense Driver before restarting."
+                return 0
+            fi
+        fi
+        if [[ ! -f /etc/tmpfiles.d/opensense.conf ]]; then "$helper" migrate; fi
+        "$helper" permissions
+        return
+    fi
+    local module=opensense
+    if ! modinfo opensense >/dev/null 2>&1; then
+        if modinfo linuwu_sense >/dev/null 2>&1; then
+            report "Using Linuwu-Sense until OpenSense Driver is built for $(uname -r)."
+            module=linuwu_sense
+        else
+            report "No OpenSense Driver module is installed for $(uname -r)."
+            return 1
+        fi
     fi
 
     local restore_stock=0
@@ -73,13 +181,15 @@ activate_driver() {
         modprobe -r acer_wmi || { report "acer_wmi is busy; leaving it loaded."; return 1; }
         restore_stock=1
     fi
-    if ! modprobe linuwu_sense; then
+    if ! modprobe "$module"; then
         if (( restore_stock )); then
             modprobe acer_wmi || report "Could not restore acer_wmi."
         fi
         report "Module activation failed. Check the kernel log and Secure Boot signing."
         return 1
     fi
+    if [[ "$module" == opensense && ! -f /etc/tmpfiles.d/opensense.conf ]]; then "$helper" migrate; fi
+    "$helper" permissions
 }
 
 start_driver_service() {
@@ -89,7 +199,17 @@ start_driver_service() {
         return 0
     fi
     systemctl daemon-reload
-    systemctl start opensense-linuwu-sense.service
+    systemctl start opensense-driver.service
+}
+
+remove_rules() {
+    local file
+    for file in /etc/udev/rules.d/99-opensense.rules /etc/tmpfiles.d/opensense.conf; do
+        if grep -qs '^# Managed by OpenSense Driver ' "$file"; then
+            rm -f -- "$file"
+        fi
+    done
+    udevadm control --reload-rules 2>/dev/null || true
 }
 
 remove_driver() {
@@ -109,9 +229,27 @@ case "${1:-}" in
     sync)     sync_driver ;;
     activate) activate_driver ;;
     start)    start_driver_service ;;
-    remove)   remove_driver ;;
+    upgrade)  sync_driver; start_driver_service ;;
+    remove)
+        # Pre-rename RPMs invoke the replacement helper with no version on upgrade.
+        if [[ "${2:-}" == current || "${2:-}" == "$dkms_version" ]]; then
+            remove_driver
+            remove_rules
+        fi
+        ;;
+    uninstall)
+        if [[ "$native" == yes ]]; then
+            report "Remove OpenSense Driver through the system package manager."
+            exit 1
+        fi
+        if [[ -d /sys/module/opensense ]]; then modprobe -r opensense; fi
+        systemctl disable opensense-driver.service
+        remove_driver
+        remove_rules
+        if [[ ! -d /sys/module/linuwu_sense ]]; then modprobe acer_wmi; fi
+        ;;
     *)
-        report "Expected sync, activate, start or remove."
+        report "Expected sync, activate, start, upgrade, remove or uninstall."
         exit 2
         ;;
 esac

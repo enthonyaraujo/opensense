@@ -8,8 +8,8 @@
   <icon_name>io.github.enthonyaraujo.opensense</icon_name>
 
   <action id="io.github.enthonyaraujo.opensense.helper">
-    <description>Manage Linuwu-Sense driver and Acer hardware controls</description>
-    <message>Authentication is required to manage the Linuwu-Sense kernel driver or apply hardware controls.</message>
+    <description>Manage OpenSense Driver and Acer hardware controls</description>
+    <message>Authentication is required to manage OpenSense Driver or apply hardware controls.</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

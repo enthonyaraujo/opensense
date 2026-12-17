@@ -14,14 +14,14 @@
   <description>
     <p>
       OpenSense is a lightweight, native C and GTK4 desktop application inspired by Acer NitroSense,
-      providing real-time hardware monitoring and control on Linux through the Linuwu-Sense kernel driver.
+      providing real-time hardware monitoring and control on Linux through OpenSense Driver, based on Linuwu-Sense.
     </p>
     <ul>
       <li>Real CPU and GPU fan RPM monitoring with Auto, Max, and independent Custom speed modes</li>
       <li>CPU and GPU temperature, utilization, and frequency monitoring with wake-safe NVIDIA NVML support</li>
       <li>Firmware-exposed thermal profiles supporting both modern and legacy Linux platform-profile interfaces</li>
       <li>Battery health, 80% charge limiter, confirmed calibration, USB charging cutoff, and RGB keyboard controls</li>
-      <li>Built-in Linuwu-Sense driver diagnostics and Polkit-authorized assisted DKMS setup</li>
+      <li>Built-in OpenSense Driver diagnostics and Polkit-authorized assisted DKMS setup</li>
     </ul>
   </description>
   <categories>

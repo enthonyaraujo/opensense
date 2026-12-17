@@ -19,14 +19,16 @@ bindir = prefix / get_option('bindir')
 libexecdir = prefix / get_option('libexecdir')
 datadir = prefix / get_option('datadir')
 helper_install_path = libexecdir / 'opensense-helper'
-dkms_source_dir = '/usr/src/opensense-linuwu-sense-' + meson.project_version()
+native_driver = get_option('package_driver')
+with_driver = native_driver or import('fs').exists('drivers/Linuwu-Sense/src/linuwu_sense.c')
+dkms_source_dir = native_driver ? '/usr/src/opensense-driver-' + meson.project_version() : datadir / 'opensense/driver'
 
 c_args = [
   '-DOPENSENSE_LIBEXECDIR="@0@"'.format(libexecdir),
   '-DOPENSENSE_DATADIR="@0@"'.format(datadir / 'opensense'),
 ]
 
-if get_option('package_driver')
+if with_driver
   c_args += '-DOPENSENSE_DKMS_SOURCE="@0@"'.format(dkms_source_dir)
 endif
 
@@ -108,9 +110,11 @@ install_data(
   install_dir: get_option('datadir') / 'metainfo',
 )
 
-if get_option('package_driver')
+if with_driver
   driver_conf = configuration_data()
   driver_conf.set('VERSION', meson.project_version())
+  driver_conf.set('DRIVER_SOURCE', dkms_source_dir)
+  driver_conf.set('NATIVE', native_driver ? 'yes' : 'no')
   driver_conf.set('DRIVER_PACKAGE_HELPER', libexecdir / 'opensense-driver-package')
 
   configure_file(
@@ -125,11 +129,15 @@ if get_option('package_driver')
     install_dir: dkms_source_dir,
   )
   # Explicit ordering and dependencies keep this reproducible across packages.
-  linuwu_patches = files()
-  custom_target(
-    'linuwu-sense-patched-source',
+  linuwu_patches = files(
+    'packaging/dkms/patches/0001-fan-ack.patch',
+    'packaging/dkms/patches/0002-fan-telemetry.patch',
+    'packaging/dkms/patches/0003-opensense-driver.patch',
+  )
+  patched_driver = custom_target(
+    'opensense-driver-source',
     input: files('drivers/Linuwu-Sense/src/linuwu_sense.c') + linuwu_patches,
-    output: 'linuwu_sense.c',
+    output: 'opensense.c',
     command: [
       find_program('sh'), files('packaging/dkms/apply-patches.sh'),
       find_program('patch'), '@OUTPUT@', '@INPUT@',
@@ -137,27 +145,46 @@ if get_option('package_driver')
     install: true,
     install_dir: dkms_source_dir / 'src',
   )
-  configure_file(
+  fan_test_source = custom_target(
+    'driver-fan-test-source',
+    input: [files('tests/driver-fans.sed'), patched_driver],
+    output: 'driver-fans.inc',
+    command: [find_program('sed'), '-n', '-f', '@INPUT0@', '@INPUT1@'],
+    capture: true,
+  )
+  fan_test = executable(
+    'test-driver-fans', ['tests/driver-fans.c', fan_test_source],
+    dependencies: glib,
+    c_args: ['-Wno-unused-parameter'],
+  )
+  test('driver-fans', fan_test)
+  driver_lifecycle = configure_file(
     input: 'scripts/opensense-driver-package.in',
     output: 'opensense-driver-package',
     configuration: driver_conf,
     install_dir: libexecdir,
     install_mode: 'rwxr-xr-x',
   )
+  if native_driver
+    test('driver-migration', find_program('bash'),
+      args: [files('tests/driver-migration.sh'), files('scripts/opensense-helper'), driver_lifecycle])
+  endif
   system_unit_dir = prefix / 'lib/systemd/system'
   configure_file(
-    input: 'packaging/dkms/opensense-linuwu-sense.service.in',
-    output: 'opensense-linuwu-sense.service',
+    input: 'packaging/dkms/opensense-driver.service.in',
+    output: 'opensense-driver.service',
     configuration: driver_conf,
     install_dir: system_unit_dir,
   )
-  install_symlink(
-    'opensense-linuwu-sense.service',
-    pointing_to: '../opensense-linuwu-sense.service',
-    install_dir: system_unit_dir / 'multi-user.target.wants',
-  )
+  if native_driver
+    install_symlink(
+      'opensense-driver.service',
+      pointing_to: '../opensense-driver.service',
+      install_dir: system_unit_dir / 'multi-user.target.wants',
+    )
+  endif
   install_data(
-    'packaging/dkms/opensense-linuwu-sense.conf',
+    'packaging/dkms/opensense-driver.conf',
     install_dir: prefix / 'lib/modprobe.d',
   )
 endif

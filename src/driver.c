@@ -46,7 +46,7 @@ static gboolean is_mock_root(void) {
     return root && strcmp(root, "/") != 0;
 }
 
-static gboolean check_module_ko_for_kernel(const char *kver) {
+static gboolean check_module_ko_for_kernel(const char *kver, const char *module) {
     const char *subdirs[] = {
         "extra",
         "updates",
@@ -59,8 +59,8 @@ static gboolean check_module_ko_for_kernel(const char *kver) {
 
     for (int i = 0; subdirs[i]; i++) {
         for (int j = 0; exts[j]; j++) {
-            g_autofree char *rel = g_strdup_printf("/lib/modules/%s/%s/linuwu_sense%s",
-                                                   kver, subdirs[i], exts[j]);
+            g_autofree char *rel = g_strdup_printf("/lib/modules/%s/%s/%s%s",
+                                                   kver, subdirs[i], module, exts[j]);
             g_autofree char *full = root_join(rel);
             if (g_file_test(full, G_FILE_TEST_EXISTS))
                 return TRUE;
@@ -70,7 +70,7 @@ static gboolean check_module_ko_for_kernel(const char *kver) {
     if (!is_mock_root()) {
         g_autofree char *modinfo = g_find_program_in_path("modinfo");
         if (modinfo) {
-            char *argv[] = {modinfo, "-k", (char *)kver, "-n", "linuwu_sense", NULL};
+            char *argv[] = {modinfo, "-k", (char *)kver, "-n", (char *)module, NULL};
             g_autofree char *out = NULL;
             int status = 0;
             if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
@@ -130,41 +130,37 @@ static int detect_secure_boot(void) {
 }
 
 static void inspect_dkms(DriverDiagnostics *d) {
+    g_autofree char *out = NULL;
     if (is_mock_root()) {
-        g_autofree char *mock = read_sys("/var/lib/dkms/status.txt");
-        if (mock) {
-            d->has_dkms = TRUE;
-            g_strlcpy(d->dkms_summary, mock, sizeof(d->dkms_summary));
-            if (strstr(mock, "linuwu")) {
-                d->dkms_registered = TRUE;
-                if (strstr(mock, d->kernel_release) && strstr(mock, "installed"))
-                    d->dkms_installed_for_running_kernel = TRUE;
-            }
-        }
-        return;
+        out = read_sys("/var/lib/dkms/status.txt");
+        d->has_dkms = out != NULL;
+        if (!out)
+            return;
+    } else {
+        g_autofree char *dkms = g_find_program_in_path("dkms");
+        d->has_dkms = dkms != NULL;
+        if (!dkms)
+            return;
+        char *argv[] = {dkms, "status", NULL};
+        int status = 0;
+        if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
+                          NULL, NULL, &out, NULL, &status, NULL) || !out)
+            return;
     }
 
-    g_autofree char *dkms = g_find_program_in_path("dkms");
-    d->has_dkms = (dkms != NULL);
-    if (!dkms)
-        return;
-
-    char *argv[] = {dkms, "status", NULL};
-    g_autofree char *out = NULL;
-    int status = 0;
-    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
-                      NULL, NULL, &out, NULL, &status, NULL) || !out)
-        return;
-
+    g_autofree char *kernel = g_strdup_printf(", %s,", d->kernel_release);
     g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
     GString *matched = g_string_new(NULL);
     for (int i = 0; lines[i]; i++) {
-        if (strstr(lines[i], "linuwu")) {
+        if (g_str_has_prefix(lines[i], "opensense-driver/") ||
+            g_str_has_prefix(lines[i], "opensense-linuwu-sense/") ||
+            g_str_has_prefix(lines[i], "linuwu-sense/") ||
+            g_str_has_prefix(lines[i], "linuwu_sense/")) {
             d->dkms_registered = TRUE;
             if (matched->len > 0)
                 g_string_append(matched, "; ");
             g_string_append(matched, g_strstrip(lines[i]));
-            if (strstr(lines[i], d->kernel_release) && strstr(lines[i], "installed"))
+            if (strstr(lines[i], kernel) && strstr(lines[i], ": installed"))
                 d->dkms_installed_for_running_kernel = TRUE;
         }
     }
@@ -177,7 +173,12 @@ static void inspect_group_membership(DriverDiagnostics *d) {
     if (is_mock_root())
         return;
 
-    struct group *gr = getgrnam("linuwu_sense");
+    g_autofree char *rules = read_sys("/etc/tmpfiles.d/opensense.conf");
+    gboolean legacy = rules ? g_str_has_prefix(rules, "# Managed by OpenSense Driver (linuwu_sense)")
+                            : d->legacy_module_loaded;
+    struct group *gr = getgrnam(legacy ? "linuwu_sense" : "opensense");
+    if (!gr && !rules)
+        gr = getgrnam(legacy ? "opensense" : "linuwu_sense");
     if (!gr) {
         d->group_exists = FALSE;
         return;
@@ -197,6 +198,8 @@ static void inspect_group_membership(DriverDiagnostics *d) {
     if (pw && pw->pw_gid == gr->gr_gid)
         d->user_in_group_config = TRUE;
 
+    if (getegid() == gr->gr_gid)
+        d->user_in_group_session = TRUE;
     int ngroups = getgroups(0, NULL);
     if (ngroups > 0) {
         g_autofree gid_t *groups = g_new0(gid_t, (gsize)ngroups);
@@ -228,7 +231,7 @@ static void inspect_kernel_logs(DriverDiagnostics *d) {
     GString *excerpt = g_string_new(NULL);
     int found = 0;
     for (int i = 0; lines[i]; i++) {
-        if (strstr(lines[i], "linuwu_sense") ||
+        if (strstr(lines[i], "opensense:") || strstr(lines[i], "linuwu_sense") ||
             (strstr(lines[i], "acer_wmi") && (strstr(lines[i], "fail") || strstr(lines[i], "Error") || strstr(lines[i], "Unknown")))) {
             if (excerpt->len > 0)
                 g_string_append_c(excerpt, '\n');
@@ -267,56 +270,12 @@ char *driver_find_helper_path(void) {
     return NULL;
 }
 
-static gboolean valid_linuwu_source_dir(const char *dir) {
-    if (!dir || !g_file_test(dir, G_FILE_TEST_IS_DIR))
-        return FALSE;
-    g_autofree char *dkms = g_build_filename(dir, "dkms.conf", NULL);
-    g_autofree char *src = g_build_filename(dir, "src", "linuwu_sense.c", NULL);
-    return g_file_test(dkms, G_FILE_TEST_EXISTS) && g_file_test(src, G_FILE_TEST_EXISTS);
-}
-
 char *driver_find_source_dir(void) {
 #ifdef OPENSENSE_DKMS_SOURCE
-    if (valid_linuwu_source_dir(OPENSENSE_DKMS_SOURCE))
+    if (g_file_test(OPENSENSE_DKMS_SOURCE "/dkms.conf", G_FILE_TEST_IS_REGULAR) &&
+        g_file_test(OPENSENSE_DKMS_SOURCE "/src/opensense.c", G_FILE_TEST_IS_REGULAR))
         return g_strdup(OPENSENSE_DKMS_SOURCE);
 #endif
-
-    const char *env = g_getenv("OPENSENSE_LINUWU_SRC");
-    if (valid_linuwu_source_dir(env))
-        return g_strdup(env);
-
-    const char *candidates[] = {
-        "./drivers/Linuwu-Sense",
-        "../drivers/Linuwu-Sense",
-        OPENSENSE_DATADIR "/Linuwu-Sense",
-        "/usr/share/opensense/Linuwu-Sense",
-        "/usr/local/share/opensense/Linuwu-Sense",
-        NULL
-    };
-    for (int i = 0; candidates[i]; i++) {
-        if (valid_linuwu_source_dir(candidates[i]))
-            return g_canonicalize_filename(candidates[i], NULL);
-    }
-
-    /* Check /usr/src/linuwu-sense-* or /usr/src/linuwu_sense-* */
-    GDir *usr_src = g_dir_open("/usr/src", 0, NULL);
-    if (usr_src) {
-        const char *entry;
-        char *found = NULL;
-        while ((entry = g_dir_read_name(usr_src)) != NULL) {
-            if (g_str_has_prefix(entry, "linuwu-sense-") || g_str_has_prefix(entry, "linuwu_sense-")) {
-                g_autofree char *cand = g_build_filename("/usr/src", entry, NULL);
-                if (valid_linuwu_source_dir(cand)) {
-                    found = g_steal_pointer(&cand);
-                    break;
-                }
-            }
-        }
-        g_dir_close(usr_src);
-        if (found)
-            return found;
-    }
-
     return NULL;
 }
 
@@ -342,6 +301,42 @@ const char *driver_state_label(DriverState state) {
         return "Non-Acer Hardware Detected";
     default:
         return "Unknown";
+    }
+}
+
+/* Sample optional V4 channels only when refreshing diagnostics. Older drivers
+ * have no labels, so do not infer an extra fan's identity from its index. */
+static int labeled_fan_rpm(const char *dir, const char *channel, const char *expected) {
+    g_autofree char *label_path = g_strdup_printf("%s/%s_label", dir, channel);
+    g_autofree char *label = read_trimmed(label_path);
+    if (g_strcmp0(label, expected) != 0)
+        return SENSE_UNKNOWN;
+
+    g_autofree char *input_path = g_strdup_printf("%s/%s_input", dir, channel);
+    g_autofree char *input = read_trimmed(input_path);
+    guint64 rpm;
+    if (!input || !g_ascii_string_to_unsigned(input, 10, 0, 15000, &rpm, NULL))
+        return SENSE_UNKNOWN;
+    return (int)rpm;
+}
+
+static void diagnose_extra_fans(DriverDiagnostics *d) {
+    d->sys2_rpm = d->gpu2_rpm = SENSE_UNKNOWN;
+    g_autofree char *base = root_join("/sys/class/hwmon");
+    g_autoptr(GDir) dir = g_dir_open(base, 0, NULL);
+    if (!dir)
+        return;
+
+    const char *entry;
+    while ((entry = g_dir_read_name(dir))) {
+        g_autofree char *path = g_build_filename(base, entry, NULL);
+        g_autofree char *name_path = g_build_filename(path, "name", NULL);
+        g_autofree char *name = read_trimmed(name_path);
+        if (g_strcmp0(name, "acer") != 0)
+            continue;
+        d->sys2_rpm = labeled_fan_rpm(path, "fan3", "SYS2");
+        d->gpu2_rpm = labeled_fan_rpm(path, "fan4", "GPU2");
+        break;
     }
 }
 
@@ -389,19 +384,24 @@ void driver_diagnose(DriverDiagnostics *d) {
     }
 
     /* 3. Modules & conflicts */
+    g_autofree char *mod_current = root_join("/sys/module/opensense");
     g_autofree char *mod_linuwu = root_join("/sys/module/linuwu_sense");
     g_autofree char *mod_acer = root_join("/sys/module/acer_wmi");
     g_autofree char *bl_file = root_join("/etc/modprobe.d/blacklist-acer_wmi.conf");
     g_autofree char *tmpf = root_join("/etc/tmpfiles.d/linuwu_sense.conf");
     g_autofree char *udev = root_join("/etc/udev/rules.d/99-linuwu-sense.rules");
 
-    d->module_loaded = g_file_test(mod_linuwu, G_FILE_TEST_IS_DIR);
+    d->legacy_module_loaded = g_file_test(mod_linuwu, G_FILE_TEST_IS_DIR);
+    d->module_loaded = g_file_test(mod_current, G_FILE_TEST_IS_DIR) || d->legacy_module_loaded;
     d->acer_wmi_loaded = g_file_test(mod_acer, G_FILE_TEST_IS_DIR);
     d->acer_wmi_blacklisted = g_file_test(bl_file, G_FILE_TEST_EXISTS);
-    d->tmpfiles_configured = g_file_test(tmpf, G_FILE_TEST_EXISTS);
-    d->udev_configured = g_file_test(udev, G_FILE_TEST_EXISTS);
+    g_autofree char *new_tmpf = root_join("/etc/tmpfiles.d/opensense.conf");
+    g_autofree char *new_udev = root_join("/etc/udev/rules.d/99-opensense.rules");
+    d->tmpfiles_configured = g_file_test(new_tmpf, G_FILE_TEST_EXISTS) || g_file_test(tmpf, G_FILE_TEST_EXISTS);
+    d->udev_configured = g_file_test(new_udev, G_FILE_TEST_EXISTS) || g_file_test(udev, G_FILE_TEST_EXISTS);
 
-    d->module_installed = check_module_ko_for_kernel(d->kernel_release);
+    gboolean current_installed = check_module_ko_for_kernel(d->kernel_release, "opensense");
+    d->module_installed = current_installed || check_module_ko_for_kernel(d->kernel_release, "linuwu_sense");
     inspect_dkms(d);
     inspect_group_membership(d);
 
@@ -426,7 +426,9 @@ void driver_diagnose(DriverDiagnostics *d) {
     g_strlcpy(d->sense_family, tmp_s.sense_family, sizeof(d->sense_family));
     d->platform_profile_present = tmp_s.profile_available;
     d->sysfs_writable = tmp_s.fan_writable;
-    d->hwmon_acer_present = (tmp_s.rpm[0] >= 0 || tmp_s.rpm[1] >= 0);
+    diagnose_extra_fans(d);
+    d->hwmon_acer_present = (tmp_s.rpm[0] >= 0 || tmp_s.rpm[1] >= 0 ||
+                             d->sys2_rpm >= 0 || d->gpu2_rpm >= 0);
 
     /* 6. Helper & Source paths */
     g_autofree char *helper = driver_find_helper_path();
@@ -448,12 +450,18 @@ void driver_diagnose(DriverDiagnostics *d) {
         g_snprintf(d->summary, sizeof(d->summary),
                    "Hardware vendor '%s' is not an Acer/Nitro/Predator laptop.", d->vendor);
         g_strlcpy(d->guidance,
-                  "Linuwu-Sense only supports Acer Nitro/Predator WMI firmware. Standard CPU/GPU/battery monitoring still works.",
+                  "OpenSense Driver only supports Acer Nitro/Predator WMI firmware. Standard CPU/GPU/battery monitoring still works.",
                   sizeof(d->guidance));
+    } else if (d->legacy_module_loaded && d->sense_sysfs_present) {
+        d->state = d->sysfs_writable ? DRIVER_STATE_OPERATIONAL : DRIVER_STATE_READ_ONLY;
+        g_strlcpy(d->summary, "OpenSense Driver compatibility mode (Linuwu-Sense active).", sizeof(d->summary));
+        g_strlcpy(d->guidance, current_installed
+                  ? "Restart to load OpenSense Driver. Check custom module startup rules if this message persists."
+                  : "Use Repair to install OpenSense Driver before restarting.", sizeof(d->guidance));
     } else if (d->module_loaded && d->sense_sysfs_present && d->sysfs_writable) {
         d->state = DRIVER_STATE_OPERATIONAL;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "Linuwu-Sense active (%s) with writable controls on kernel %s.",
+                   "OpenSense Driver active (%s) with writable controls on kernel %s.",
                    d->sense_family, d->kernel_release);
         g_strlcpy(d->guidance,
                   "Hardware monitoring and controls are ready.",
@@ -462,7 +470,7 @@ void driver_diagnose(DriverDiagnostics *d) {
         if (d->user_in_group_config && !d->user_in_group_session) {
             d->state = DRIVER_STATE_NEEDS_RELOGIN;
             g_strlcpy(d->summary,
-                      "Linuwu-Sense is loaded; user was added to linuwu_sense group but session is not refreshed.",
+                      "OpenSense Driver is loaded; user was added to driver group but session is not refreshed.",
                       sizeof(d->summary));
             g_strlcpy(d->guidance,
                       "Log out and log back in for passwordless control, or use Polkit authorization when applying settings.",
@@ -470,33 +478,33 @@ void driver_diagnose(DriverDiagnostics *d) {
         } else {
             d->state = DRIVER_STATE_READ_ONLY;
             g_strlcpy(d->summary,
-                      "Linuwu-Sense is loaded, but sysfs attributes are read-only for the current user.",
+                      "OpenSense Driver is loaded, but sysfs attributes are read-only for the current user.",
                       sizeof(d->summary));
             g_strlcpy(d->guidance,
-                      "Run 'Repair / Fix Permissions' in Settings → Driver to configure the linuwu_sense group, udev, and tmpfiles rules (0664).",
+                      "Run 'Repair / Fix Permissions' in Settings → Driver to configure the driver group, udev, and tmpfiles rules (0664).",
                       sizeof(d->guidance));
         }
     } else if (d->module_loaded && !d->sense_sysfs_present) {
         d->state = DRIVER_STATE_READ_ONLY;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "linuwu_sense module is loaded, but neither nitro_sense nor predator_sense sysfs appeared for '%s'.",
+                   "Driver loaded, but neither nitro_sense nor predator_sense sysfs appeared for '%s'.",
                    d->product_name);
         g_strlcpy(d->guidance,
-                  "Check kernel logs below. Your model may require a module parameter (nitro_v4=1 or predator_v4=1) or a newer Linuwu-Sense commit.",
+                  "Check kernel logs below. Your model may require a module parameter (nitro_v4=1 or predator_v4=1) or a newer OpenSense Driver commit.",
                   sizeof(d->guidance));
     } else if (d->dkms_registered && !d->dkms_installed_for_running_kernel && !d->module_installed) {
         d->state = DRIVER_STATE_KERNEL_MISMATCH;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "Linuwu-Sense DKMS module is missing for running kernel %s (likely after a kernel update).",
+                   "OpenSense Driver DKMS module is missing for running kernel %s (likely after a kernel update).",
                    d->kernel_release);
         g_strlcpy(d->guidance,
-                  "Use 'Repair / Rebuild' in Settings → Driver to rebuild and install linuwu_sense for the running kernel.",
+                  "Use 'Repair / Rebuild' in Settings → Driver to rebuild and install opensense for the running kernel.",
                   sizeof(d->guidance));
     } else if (d->module_installed && !d->module_loaded) {
         if (d->secure_boot == 1 && !d->mok_keys_present) {
             d->state = DRIVER_STATE_SECURE_BOOT_BLOCKED;
             g_strlcpy(d->summary,
-                      "Linuwu-Sense is installed but not loaded; Secure Boot is enabled and no MOK signing keys were detected.",
+                      "OpenSense Driver is installed but not loaded; Secure Boot is enabled and no MOK signing keys were detected.",
                       sizeof(d->summary));
             g_strlcpy(d->guidance,
                       "Sign the module with an enrolled MOK key (~/module-signing/MOK.{priv,der}). OpenSense never disables Secure Boot automatically.",
@@ -504,25 +512,25 @@ void driver_diagnose(DriverDiagnostics *d) {
         } else {
             d->state = DRIVER_STATE_INSTALLED_NOT_LOADED;
             g_snprintf(d->summary, sizeof(d->summary),
-                       "Linuwu-Sense is installed for kernel %s but not currently loaded%s.",
+                       "OpenSense Driver is installed for kernel %s but not currently loaded%s.",
                        d->kernel_release,
                        d->acer_wmi_loaded ? " (conflicting stock acer_wmi is loaded)" : "");
             g_strlcpy(d->guidance,
-                      "Click 'Load Module' in Settings → Driver to unload acer_wmi and load linuwu_sense.",
+                      "Click 'Load Module' in Settings → Driver to unload acer_wmi and load opensense.",
                       sizeof(d->guidance));
         }
     } else if (d->secure_boot == 1 && !d->mok_keys_present) {
         d->state = DRIVER_STATE_SECURE_BOOT_BLOCKED;
         g_strlcpy(d->summary,
-                  "Linuwu-Sense is not installed and Secure Boot is enabled without local MOK keys.",
+                  "OpenSense Driver is not installed and Secure Boot is enabled without local MOK keys.",
                   sizeof(d->summary));
         g_strlcpy(d->guidance,
-                  "Create and enroll a MOK keypair in ~/module-signing/ (see Linuwu-Sense module_signing_readme) before installing. OpenSense will not disable Secure Boot.",
+                  "Create and enroll a MOK keypair in ~/module-signing/ before installing. OpenSense will not disable Secure Boot.",
                   sizeof(d->guidance));
     } else if (d->acer_wmi_loaded) {
         d->state = DRIVER_STATE_CONFLICT_ACER_WMI;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "Linuwu-Sense is not installed; stock acer_wmi is active on %s.",
+                   "OpenSense Driver is not installed; stock acer_wmi is active on %s.",
                    d->product_name);
         if (!d->has_dkms || !d->has_kernel_headers) {
             g_snprintf(d->guidance, sizeof(d->guidance),
@@ -532,13 +540,13 @@ void driver_diagnose(DriverDiagnostics *d) {
                        !d->has_kernel_headers ? "kernel headers" : "");
         } else {
             g_strlcpy(d->guidance,
-                      "Click 'Install Driver' below to build via DKMS, blacklist acer_wmi, and configure 0664 permissions.",
+                      "Click 'Install Driver' below to build via DKMS, activate OpenSense Driver, and configure 0664 permissions.",
                       sizeof(d->guidance));
         }
     } else {
         d->state = DRIVER_STATE_NOT_INSTALLED;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "Linuwu-Sense is not installed for kernel %s.",
+                   "OpenSense Driver is not installed for kernel %s.",
                    d->kernel_release);
         if (!d->has_dkms || !d->has_kernel_headers) {
             g_snprintf(d->guidance, sizeof(d->guidance),
@@ -556,40 +564,19 @@ void driver_diagnose(DriverDiagnostics *d) {
 
 char *driver_describe_action(DriverAction action, const DriverDiagnostics *diag) {
     const char *kver = diag ? diag->kernel_release : "current kernel";
-    const char *src = (diag && diag->source_dir[0]) ? diag->source_dir : "(Linuwu-Sense source)";
     switch (action) {
     case DRIVER_ACTION_INSTALL:
-        return g_strdup_printf(
-            "This privileged action (via Polkit) will:\n"
-            "• Verify DKMS and kernel headers for %s\n"
-            "• Copy upstream Linuwu-Sense source from %s to /usr/src/ and build/install via DKMS\n"
-            "• Unload stock acer_wmi and add /etc/modprobe.d/blacklist-acer_wmi.conf\n"
-            "• Configure /etc/modules-load.d/linuwu_sense.conf and linuwu_sense.service\n"
-            "• Create group 'linuwu_sense', add your user, and apply 0664 udev/tmpfiles rules\n"
-            "• Load the linuwu_sense kernel module\n\n"
-            "Secure Boot will NOT be modified or disabled.",
-            kver, src);
     case DRIVER_ACTION_REPAIR:
         return g_strdup_printf(
-            "This privileged action (via Polkit) will:\n"
-            "• Rebuild and reinstall Linuwu-Sense via DKMS for kernel %s\n"
-            "• Re-apply /etc/tmpfiles.d/linuwu_sense.conf and /etc/udev/rules.d/99-linuwu-sense.rules (0664)\n"
-            "• Ensure your user is in group 'linuwu_sense'\n"
-            "• Reload the linuwu_sense module",
-            kver);
+            "Set up OpenSense Driver via DKMS for kernel %s, migrate managed startup rules, "
+            "and grant your user hardware access. An active Linuwu-Sense module stays loaded "
+            "until restart. Secure Boot settings are unchanged.", kver);
     case DRIVER_ACTION_LOAD:
-        return g_strdup(
-            "This privileged action (via Polkit) will:\n"
-            "• Unload conflicting acer_wmi module (if loaded)\n"
-            "• Load the installed linuwu_sense kernel module\n"
-            "• Re-apply 0664 sysfs permissions for group 'linuwu_sense'");
+        return g_strdup("Activate OpenSense Driver, replacing stock acer_wmi if necessary. "
+                        "An active Linuwu-Sense module stays loaded until restart.");
     case DRIVER_ACTION_UNINSTALL:
-        return g_strdup(
-            "This privileged action (via Polkit) will:\n"
-            "• Stop and disable linuwu_sense.service\n"
-            "• Unload linuwu_sense and remove its DKMS registration\n"
-            "• Remove blacklist-acer_wmi.conf, modules-load.d, udev, and tmpfiles rules\n"
-            "• Reload the stock acer_wmi kernel module");
+        return g_strdup("Remove the manually installed OpenSense Driver and restore acer_wmi. "
+                        "For package installations, use the system package manager.");
     default:
         return g_strdup("Unknown driver operation.");
     }
@@ -640,7 +627,7 @@ gboolean driver_run_action(DriverAction action,
         if (!src || !*src) {
             g_ptr_array_free(args, TRUE);
             g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_NOENT,
-                                "Linuwu-Sense source directory not found. Initialize the drivers/Linuwu-Sense submodule.");
+                                "OpenSense Driver source is missing. Reinstall OpenSense with its driver payload.");
             return FALSE;
         }
         g_ptr_array_add(args, (char *)(action == DRIVER_ACTION_INSTALL ? "install" : "repair"));

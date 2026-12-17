@@ -4,4 +4,4 @@ Add one unified diff per change to upstream `src/linuwu_sense.c` in this directo
 
 Credit Enthony Araujo for the OpenSense changes in the patch header and commit. Include a dated notice of the modification in the C source. Keep the original copyright and license notices. Distribute the patch series, pinned upstream source, and build instructions with the package sources.
 
-Meson applies the series to a build copy when `-Dpackage_driver=true` is enabled. A patch that fails to apply stops the build. The upstream submodule stays on its pinned revision. With an empty series, the package includes the unmodified upstream source.
+Meson applies the series to a build copy whenever the pinned submodule is available. Native packages require it via `-Dpackage_driver=true`. A patch that fails to apply stops the build. The upstream submodule stays on its pinned revision. DKMS builds `opensense.ko` from the resulting `src/opensense.c` under the name `opensense-driver`.

@@ -14,13 +14,13 @@ Homepage: https://github.com/enthonyaraujo/opensense
 
 Package: opensense
 Architecture: amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}, pkexec | policykit-1, dkms, kmod,
+Depends: ${shlibs:Depends}, ${misc:Depends}, pkexec | policykit-1, dkms, kmod, passwd,
          linux-image-generic (>= 6.14) | linux-image-amd64 (>= 6.14) | linux-generic-hwe-24.04 (>= 6.14),
          linux-headers-generic (>= 6.14) | linux-headers-amd64 (>= 6.14) | linux-generic-hwe-24.04 (>= 6.14)
 Description: Native GTK4 hardware monitor and control frontend for Acer laptops
  OpenSense is a native C and GTK4 desktop application inspired by Acer
- NitroSense, providing hardware monitoring and control on Linux through the
- Linuwu-Sense kernel driver.
+ NitroSense, providing hardware monitoring and control on Linux through
+ OpenSense Driver, based on Linuwu-Sense.
  .
  This package includes the Linuwu-Sense source and builds the kernel
  module through DKMS during installation when matching headers exist.

@@ -338,6 +338,98 @@ static void test_writes_validation_and_permissions(void) {
     rm_rf(root);
 }
 
+static void test_optional_fans(void) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    DriverDiagnostics d;
+    driver_diagnose(&d);
+    g_assert_cmpint(d.sys2_rpm, ==, SENSE_UNKNOWN);
+    g_assert_cmpint(d.gpu2_rpm, ==, SENSE_UNKNOWN);
+
+    write_mock_file(root, "/sys/class/hwmon/hwmon4/fan3_label", "SYS2\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon4/fan3_input", "777\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan3_label", "unrelated\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan3_input", "0\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan4_label", "GPU2\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan4_input", "1823\n");
+    driver_diagnose(&d);
+    g_assert_cmpint(d.sys2_rpm, ==, SENSE_UNKNOWN);
+    g_assert_cmpint(d.gpu2_rpm, ==, 1823);
+
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan3_label", "SYS2\n");
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan4_input", "65535\n");
+    driver_diagnose(&d);
+    g_assert_cmpint(d.sys2_rpm, ==, 0);
+    g_assert_cmpint(d.gpu2_rpm, ==, SENSE_UNKNOWN);
+
+    write_mock_file(root, "/sys/class/hwmon/hwmon9/fan3_input", "3000rpm\n");
+    driver_diagnose(&d);
+    g_assert_cmpint(d.sys2_rpm, ==, SENSE_UNKNOWN);
+
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+static void test_unconfirmed_fan_mode(void) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    write_mock_file(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", "");
+    SenseBackend b;
+    SenseSample s;
+    sense_init(&b, FALSE);
+    sense_read(&b, &s);
+    g_assert_true(s.fan_available);
+    g_assert_cmpint(s.fan_mode, ==, SENSE_FAN_MODE_UNKNOWN);
+    g_assert_cmpint(s.fan[0], ==, SENSE_UNKNOWN);
+    g_assert_cmpint(s.fan[1], ==, SENSE_UNKNOWN);
+    g_assert_cmpint(s.rpm[0], ==, 2450);
+    g_assert_cmpint(s.rpm[1], ==, 2100);
+    sense_close(&b);
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+static void test_driver_upgrade(void) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    sense_set_polkit_helper(NULL, FALSE);
+    g_autofree char *legacy = g_strconcat(root, "/sys/module/linuwu_sense", NULL);
+    g_autofree char *current = g_strconcat(root, "/sys/module/opensense", NULL);
+    g_autofree char *old_ko = g_strconcat(root, "/lib/modules/7.3.8-300.fc45.x86_64/extra/linuwu_sense.ko.xz", NULL);
+    g_assert_cmpint(g_unlink(old_ko), ==, 0);
+    write_mock_file(root, "/lib/modules/7.3.8-300.fc45.x86_64/updates/dkms/opensense.ko.zst", "test");
+    write_mock_file(root, "/var/lib/dkms/status.txt",
+                    "opensense-driver/0.2.0, 7.3.8-300.fc45.x86_64, x86_64: installed\n");
+    write_mock_file(root, "/etc/tmpfiles.d/opensense.conf", "# Managed by OpenSense Driver (opensense)\n");
+    write_mock_file(root, "/etc/udev/rules.d/99-opensense.rules", "# Managed by OpenSense Driver (opensense)\n");
+    DriverDiagnostics d;
+    driver_diagnose(&d);
+    g_assert_true(d.legacy_module_loaded);
+    g_assert_true(d.module_installed);
+    g_assert_true(d.dkms_installed_for_running_kernel);
+    g_assert_true(d.tmpfiles_configured && d.udev_configured);
+    g_assert_nonnull(strstr(d.guidance, "Restart"));
+    g_assert_true(sense_set_fans(70, 0, NULL));
+
+    g_assert_cmpint(g_rename(legacy, current), ==, 0);
+    driver_diagnose(&d);
+    g_assert_false(d.legacy_module_loaded);
+    g_assert_cmpint(d.state, ==, DRIVER_STATE_OPERATIONAL);
+    g_assert_true(sense_set_fans(0, 75, NULL));
+    SenseBackend b;
+    SenseSample s;
+    sense_init(&b, FALSE);
+    sense_read(&b, &s);
+    g_assert_true(s.driver && s.module_loaded && s.rgb_available && s.turbo_available);
+    g_assert_cmpint(s.fan[1], ==, 75);
+    sense_close(&b);
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
 static void test_missing_driver_kernel_mismatch_and_legacy_profile(void) {
     g_autofree char *root = make_mock_root();
     write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
@@ -398,9 +490,12 @@ static void test_missing_driver_kernel_mismatch_and_legacy_profile(void) {
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/sense/fans/parse_and_policy", test_fan_parse_and_policy);
+    g_test_add_func("/sense/fans/optional_channels", test_optional_fans);
+    g_test_add_func("/sense/fans/unconfirmed", test_unconfirmed_fan_mode);
     g_test_add_func("/sense/rgb/parse_and_validation", test_rgb_parse_and_validation);
     g_test_add_func("/sense/integration/discovery_and_sensors", test_hardware_discovery_and_sensors);
     g_test_add_func("/sense/integration/writes_and_permissions", test_writes_validation_and_permissions);
     g_test_add_func("/sense/driver/missing_mismatch_and_legacy", test_missing_driver_kernel_mismatch_and_legacy_profile);
+    g_test_add_func("/sense/driver/upgrade", test_driver_upgrade);
     return g_test_run();
 }

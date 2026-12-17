@@ -1,6 +1,6 @@
 Name:           opensense
 Version:        0.2.0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Native GTK4 hardware monitor and control frontend for Acer laptops
 
 License:        GPL-3.0-or-later AND GPL-3.0-only
@@ -22,12 +22,12 @@ BuildRequires:  appstream
 
 Requires:       gtk4 >= 4.8
 Requires:       polkit
-Requires:       dkms, gcc, make, kmod
+Requires:       dkms, gcc, make, kmod, shadow-utils
 Recommends:     kernel-devel-matched
 
 %description
 OpenSense is a native C and GTK4 desktop application inspired by Acer NitroSense,
-providing hardware monitoring and control on Linux via the Linuwu-Sense kernel driver.
+providing hardware monitoring and control on Linux via OpenSense Driver, based on Linuwu-Sense.
 
 This package includes the Linuwu-Sense source and builds the module through
 DKMS during installation when matching kernel headers exist.
@@ -54,7 +54,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %{_libexecdir}/opensense-driver-package start || :
 
 %preun
-%{_libexecdir}/opensense-driver-package remove || :
+if [ "$1" -eq 0 ]; then
+    %{_libexecdir}/opensense-driver-package remove %{version} || :
+fi
 
 %files
 %license LICENSE
@@ -64,10 +66,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %{_libexecdir}/opensense-nitro-shortcut
 %{_sysconfdir}/xdg/autostart/opensense-nitro-shortcut.desktop
 %{_libexecdir}/opensense-driver-package
-%{_prefix}/src/opensense-linuwu-sense-%{version}
-%{_prefix}/lib/modprobe.d/opensense-linuwu-sense.conf
-%{_prefix}/lib/systemd/system/opensense-linuwu-sense.service
-%{_prefix}/lib/systemd/system/multi-user.target.wants/opensense-linuwu-sense.service
+%{_prefix}/src/opensense-driver-%{version}
+%{_prefix}/lib/modprobe.d/opensense-driver.conf
+%{_prefix}/lib/systemd/system/opensense-driver.service
+%{_prefix}/lib/systemd/system/multi-user.target.wants/opensense-driver.service
 %{_datadir}/applications/io.github.enthonyaraujo.opensense.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.enthonyaraujo.opensense.svg
 %{_datadir}/metainfo/io.github.enthonyaraujo.opensense.metainfo.xml
@@ -75,6 +77,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 %{_prefix}/lib/systemd/user/opensense-power.service
 
 %changelog
+* Thu Dec 17 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-3
+- Migrate packaged installations to OpenSense Driver.
+
 * Tue Dec 15 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-2
 - Install the Linuwu-Sense DKMS module with OpenSense.
 

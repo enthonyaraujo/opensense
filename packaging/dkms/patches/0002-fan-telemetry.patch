@@ -1,0 +1,108 @@
+From: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
+Date: 2026-12-17
+Subject: [PATCH] Expose supported SYS2 and GPU2 RPM channels via hwmon
+
+--- a/src/linuwu_sense.c
++++ b/src/linuwu_sense.c
+@@ -158,4 +158,7 @@
+     ACER_WMID_SENSOR_EXTERNAL_TEMPERATURE_2 = 0x03,
+     ACER_WMID_SENSOR_GPU_FAN_SPEED		= 0x06,
++    /* OpenSense, Enthony Araujo, 2026-12-17: optional V4 tachometers. */
++    ACER_WMID_SENSOR_SYS2_FAN_SPEED = 0x08,
++    ACER_WMID_SENSOR_GPU2_FAN_SPEED = 0x09,
+     ACER_WMID_SENSOR_GPU_TEMPERATURE	= 0x0A,
+     /* PHN14-51 specific sensor IDs */
+@@ -2044,15 +2047,18 @@
+      }
+ 
+-     if (obj) {
+-         if (obj->type == ACPI_TYPE_BUFFER) {
+-             if (obj->buffer.length == sizeof(u32))
+-                 tmp = *((u32 *) obj->buffer.pointer);
+-             else if (obj->buffer.length == sizeof(u64))
+-                 tmp = *((u64 *) obj->buffer.pointer);
+-         } else if (obj->type == ACPI_TYPE_INTEGER) {
+-             tmp = (u64) obj->integer.value;
+-         }
+-     }
+- 
++     if (obj && obj->type == ACPI_TYPE_INTEGER) {
++         tmp = obj->integer.value;
++     } else if (obj && obj->type == ACPI_TYPE_BUFFER && obj->buffer.pointer &&
++                obj->buffer.length == sizeof(u32)) {
++         tmp = get_unaligned_le32(obj->buffer.pointer);
++     } else if (obj && obj->type == ACPI_TYPE_BUFFER && obj->buffer.pointer &&
++                obj->buffer.length == sizeof(u64)) {
++         tmp = get_unaligned_le64(obj->buffer.pointer);
++     } else if (method_id == ACER_WMID_GET_GAMING_SYS_INFO_METHODID &&
++                (in & 0xff) == ACER_WMID_CMD_GET_PREDATOR_V4_SENSOR_READING) {
++         /* Missing/malformed sensor replies must not become zero RPM. */
++         status = AE_BAD_DATA;
++     }
++
+      if (out)
+          *out = tmp;
+@@ -5289,4 +5295,6 @@
+     [0] = ACER_WMID_SENSOR_CPU_FAN_SPEED,
+     [1] = ACER_WMID_SENSOR_GPU_FAN_SPEED,
++    [2] = ACER_WMID_SENSOR_SYS2_FAN_SPEED,
++    [3] = ACER_WMID_SENSOR_GPU2_FAN_SPEED,
+ };
+  
+@@ -5303,4 +5311,25 @@
+  };
+  
++ static const char * const acer_fan_labels[] = { "CPU", "GPU", "SYS2", "GPU2" };
++
++ static bool acer_fan_channel_valid(int channel)
++ {
++     return channel >= 0 && channel < (quirks->phn14_sensors ?
++         ARRAY_SIZE(acer_wmi_fan_channel_to_sensor_id_phn14) :
++         ARRAY_SIZE(acer_wmi_fan_channel_to_sensor_id));
++ }
++
++ static int acer_wmi_hwmon_read_string(struct device *dev,
++                                       enum hwmon_sensor_types type, u32 attr,
++                                       int channel, const char **str)
++ {
++     if (type != hwmon_fan || attr != hwmon_fan_label ||
++         !acer_fan_channel_valid(channel))
++         return -EOPNOTSUPP;
++
++     *str = acer_fan_labels[channel];
++     return 0;
++ }
++
+  static umode_t acer_wmi_hwmon_is_visible(const void *data,
+                       enum hwmon_sensor_types type, u32 attr,
+@@ -5326,4 +5355,6 @@
+         break;
+     case hwmon_fan:
++        if (!acer_fan_channel_valid(channel))
++            return 0;
+         sensor_id = fan_sensors[channel];
+         break;
+@@ -5416,4 +5447,6 @@
+         return 0;
+     case hwmon_fan:
++        if (!acer_fan_channel_valid(channel))
++            return -EOPNOTSUPP;
+         /* PHN14-51: Use EC direct reading instead of WMI */
+         if (quirks->phn14_sensors) {
+@@ -5444,6 +5477,8 @@
+                 ),
+      HWMON_CHANNEL_INFO(fan,
+-                HWMON_F_INPUT,
+-                HWMON_F_INPUT
++                HWMON_F_INPUT | HWMON_F_LABEL,
++                HWMON_F_INPUT | HWMON_F_LABEL,
++                HWMON_F_INPUT | HWMON_F_LABEL,
++                HWMON_F_INPUT | HWMON_F_LABEL
+                 ),
+      NULL
+@@ -5452,4 +5487,5 @@
+  static const struct hwmon_ops acer_wmi_hwmon_ops = {
+      .read = acer_wmi_hwmon_read,
++     .read_string = acer_wmi_hwmon_read_string,
+      .is_visible = acer_wmi_hwmon_is_visible,
+  };

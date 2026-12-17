@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#define OPENSENSE_MOD_BASE "/sys/module/opensense/drivers/platform:acer-wmi/acer-wmi"
 #define LINUWU_MOD_BASE "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi"
 #define PLATFORM_DEV_BASE "/sys/bus/platform/devices/acer-wmi"
 #define LEGACY_PROFILE "/sys/firmware/acpi/platform_profile"
@@ -123,12 +124,13 @@ static gboolean path_writable(const char *path) {
     return path && access(path, W_OK) == 0;
 }
 
-/* Locate the active linuwu_sense device base directory */
-static char *linuwu_base_dir(void) {
-    if (!sys_is_dir("/sys/module/linuwu_sense"))
+/* An upgrade may leave the old module running until reboot. */
+static char *driver_base_dir(void) {
+    gboolean current = sys_is_dir("/sys/module/opensense");
+    if (!current && !sys_is_dir("/sys/module/linuwu_sense"))
         return NULL;
 
-    g_autofree char *p1 = sys_path(LINUWU_MOD_BASE);
+    g_autofree char *p1 = sys_path(current ? OPENSENSE_MOD_BASE : LINUWU_MOD_BASE);
     if (g_file_test(p1, G_FILE_TEST_IS_DIR))
         return g_steal_pointer(&p1);
 
@@ -143,7 +145,7 @@ static char *find_sense_dir(char *family_out, size_t family_sz) {
     if (family_out && family_sz > 0)
         family_out[0] = '\0';
 
-    g_autofree char *base = linuwu_base_dir();
+    g_autofree char *base = driver_base_dir();
     if (!base)
         return NULL;
 
@@ -172,7 +174,7 @@ static char *sense_attribute_path(const char *name) {
 }
 
 static char *four_zone_attribute_path(const char *name) {
-    g_autofree char *base = linuwu_base_dir();
+    g_autofree char *base = driver_base_dir();
     if (!base)
         return NULL;
     char *p = g_build_filename(base, "four_zoned_kb", name, NULL);
@@ -183,7 +185,7 @@ static char *four_zone_attribute_path(const char *name) {
 }
 
 static char *turbo_state_path(void) {
-    g_autofree char *base = linuwu_base_dir();
+    g_autofree char *base = driver_base_dir();
     if (!base)
         return NULL;
     char *p = g_build_filename(base, "turbo_sense", "turbo_state", NULL);
@@ -250,7 +252,7 @@ static gboolean write_sysfs_value(const char *path, const char *polkit_key,
             return write_via_polkit(polkit_key, trimmed, error);
         }
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_ACCES,
-                            "Permission denied. Configure linuwu_sense group permissions or use Driver setup.");
+                            "Permission denied. Configure OpenSense Driver permissions or use Driver setup.");
         return FALSE;
     }
 
@@ -308,7 +310,7 @@ gboolean sense_find_platform_profile(char *profile_path, size_t profile_sz,
                 continue;
 
             g_autofree char *name = read_text_raw(n_file);
-            if (name && (!strcmp(name, "acer-wmi") || !strcmp(name, "linuwu_sense"))) {
+            if (name && (!strcmp(name, "acer-wmi") || !strcmp(name, "opensense") || !strcmp(name, "linuwu_sense"))) {
                 if (profile_path)
                     g_strlcpy(profile_path, p_file, profile_sz);
                 if (choices_path)
@@ -1225,7 +1227,7 @@ void sense_read(SenseBackend *b, SenseSample *s) {
     s->dgpu_power_state = SENSE_GPU_POWER_UNAVAILABLE;
     s->coolboost_supported = FALSE;
 
-    s->module_loaded = sys_is_dir("/sys/module/linuwu_sense");
+    s->module_loaded = sys_is_dir("/sys/module/opensense") || sys_is_dir("/sys/module/linuwu_sense");
     g_autofree char *sdir = find_sense_dir(s->sense_family, sizeof(s->sense_family));
     s->driver = (sdir != NULL);
 

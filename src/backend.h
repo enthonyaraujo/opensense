@@ -66,8 +66,8 @@ typedef struct {
     char battery_model[64];
 
     /* Driver & capability flags */
-    gboolean driver;          /* linuwu_sense module loaded & sense dir present */
-    gboolean module_loaded;   /* /sys/module/linuwu_sense exists */
+    gboolean driver;          /* driver loaded & sense dir present */
+    gboolean module_loaded;   /* opensense or legacy linuwu_sense exists */
     gboolean fan_available;   /* fan_speed sysfs exists */
     gboolean fan_writable;    /* fan_speed directly writable */
     gboolean profile_available;

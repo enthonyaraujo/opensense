@@ -2,8 +2,8 @@
 set -e
 
 case "$1" in
-    remove|upgrade|deconfigure)
-        /usr/libexec/opensense-driver-package remove || :
+    remove|deconfigure)
+        /usr/libexec/opensense-driver-package remove current || :
         ;;
 esac
 

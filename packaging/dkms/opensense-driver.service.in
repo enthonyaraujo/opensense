@@ -1,8 +1,11 @@
 [Unit]
-Description=Activate Linuwu-Sense for OpenSense
+Description=Activate OpenSense Driver (based on Linuwu-Sense)
 After=systemd-modules-load.service dkms.service
 ConditionVirtualization=!container
 
 [Service]
 Type=oneshot
 ExecStart=@DRIVER_PACKAGE_HELPER@ activate
+
+[Install]
+WantedBy=multi-user.target

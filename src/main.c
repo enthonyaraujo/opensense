@@ -677,7 +677,7 @@ static void sync_profile_buttons(App *a) {
         }
 
         if (a->profile_count == 0) {
-            GtkWidget *empty = os_label("Unavailable until Linuwu-Sense is loaded.", "subtle");
+            GtkWidget *empty = os_label("Unavailable until OpenSense Driver is loaded.", "subtle");
             gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
             gtk_grid_attach(GTK_GRID(a->profile_box), empty, 0, 0, 2, 1);
         }
@@ -855,11 +855,13 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     }
 
     if (!s->driver) {
-        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load Linuwu-Sense in Settings to enable fan control.");
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load OpenSense Driver in Settings to enable fan control.");
+    } else if (active_mode == SENSE_FAN_MODE_UNKNOWN && s->fan_available) {
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Fan settings unconfirmed. Select a mode to apply it.");
     } else if (active_mode == 0) {
-        gtk_label_set_text(GTK_LABEL(a->fan_hint), "The firmware is controlling both fans.");
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "The firmware is controlling the CPU and GPU fans.");
     } else if (active_mode == 1) {
-        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Both fans at full speed.");
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "CPU and GPU fans set to Max.");
     } else {
         gtk_label_set_text(GTK_LABEL(a->fan_hint),
                            "Set each fan to Auto or 50–100%. Changes apply on release.");
@@ -1290,7 +1292,7 @@ static GtkWidget *build_fan_panel(App *a) {
     }
 
     os_add(content, gauges);
-    a->fan_hint = os_label("The firmware is controlling both fans.", "subtle");
+    a->fan_hint = os_label("Reading fan settings…", "subtle");
     gtk_label_set_wrap(GTK_LABEL(a->fan_hint), TRUE);
     os_add(content, a->fan_hint);
     return p;
