@@ -77,7 +77,7 @@ fi
 %{_prefix}/lib/systemd/system/pnsense-gpu.service
 %{_prefix}/lib/systemd/system/multi-user.target.wants/pnsense-driver.service
 %{_datadir}/applications/io.github.enthonyaraujo.pnsense.desktop
-%{_datadir}/icons/hicolor/scalable/apps/io.github.enthonyaraujo.pnsense.svg
+%{_datadir}/icons/hicolor/*/apps/io.github.enthonyaraujo.pnsense.png
 %{_datadir}/metainfo/io.github.enthonyaraujo.pnsense.metainfo.xml
 %{_datadir}/polkit-1/actions/io.github.enthonyaraujo.pnsense.policy
 %{_prefix}/lib/systemd/user/pnsense-power.service

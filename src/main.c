@@ -1457,6 +1457,7 @@ static void activate(GtkApplication *application, gpointer data) {
     g_object_unref(cssp);
 
     a->window = gtk_application_window_new(application);
+    gtk_window_set_icon_name(GTK_WINDOW(a->window), "io.github.enthonyaraujo.pnsense");
     gtk_window_set_title(GTK_WINDOW(a->window), "PNSense");
     gtk_window_set_default_size(GTK_WINDOW(a->window), WINDOW_WIDTH, WINDOW_HEIGHT);
     gtk_window_set_resizable(GTK_WINDOW(a->window), FALSE);

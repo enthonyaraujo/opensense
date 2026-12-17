@@ -108,10 +108,12 @@ install_data(
   'data/io.github.enthonyaraujo.pnsense.desktop',
   install_dir: get_option('datadir') / 'applications',
 )
-install_data(
-  'data/io.github.enthonyaraujo.pnsense.svg',
-  install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps',
-)
+foreach size : ['48x48', '128x128', '256x256']
+  install_data(
+    'data/icons' / size / 'io.github.enthonyaraujo.pnsense.png',
+    install_dir: get_option('datadir') / 'icons/hicolor' / size / 'apps',
+  )
+endforeach
 install_data(
   'data/io.github.enthonyaraujo.pnsense.metainfo.xml',
   install_dir: get_option('datadir') / 'metainfo',
