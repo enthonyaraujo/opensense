@@ -30,7 +30,7 @@ The migration keeps group members and the numeric group ID. It renames the manag
 ## Build from Source
 
 ```bash
-git clone --recurse-submodules https://github.com/enthonyaraujo/opensense.git
+git clone https://github.com/enthonyaraujo/opensense.git
 cd opensense
 meson setup build
 meson compile -C build
@@ -39,9 +39,9 @@ sudo meson install -C build
 
 Build dependencies:
 
-- **Fedora**: `gcc gtk4-devel glib2-devel meson ninja-build pkgconf-pkg-config polkit patch`
-- **Ubuntu / Debian**: `build-essential libgtk-4-dev libglib2.0-dev meson ninja-build pkg-config policykit-1 patch`
-- **Arch Linux**: `base-devel gtk4 glib2 meson ninja polkit patch`
+- **Fedora**: `gcc gtk4-devel glib2-devel meson ninja-build pkgconf-pkg-config polkit`
+- **Ubuntu / Debian**: `build-essential libgtk-4-dev libglib2.0-dev meson ninja-build pkg-config policykit-1`
+- **Arch Linux**: `base-devel gtk4 glib2 meson ninja polkit`
 
 For a source installation, use **Settings → Driver** to install and load OpenSense Driver (requires `dkms` and kernel headers).
 
@@ -54,13 +54,13 @@ git archive --prefix=opensense-0.2.0/ -o "$out/opensense-0.2.0.tar.gz" HEAD
 (cd "$out" && makepkg)
 ```
 
-## Patches to Linuwu-Sense
+## OpenSense Driver source
 
-Meson applies the [OpenSense patch series](packaging/dkms/patches/) by Enthony Araujo to a build copy of the pinned [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) source. The original credits and licensing notices remain in the C source. Run `modinfo opensense` to see module credits.
+The complete [OpenSense Driver source](drivers/opensense/) is included in this repository. Meson ships that source directly in the DKMS payload. The original credits and licensing notices remain in the C source. Run `modinfo opensense` to see module credits.
 
 The packaged driver checks firmware acknowledgements for fan changes. On supported models, **Settings → Driver** also reports SYS2 and GPU2 fan speeds. See [fan controls and telemetry](docs/fan-protocol.md) for the protocol comparison, limitations and build tests.
 
 ## License
 
 - OpenSense: GPL-3.0-or-later ([LICENSE](LICENSE))
-- Linuwu-Sense: GPL-3.0 (`drivers/Linuwu-Sense`)
+- OpenSense Driver: inherited license and notices ([driver license](drivers/opensense/LICENSE), [source provenance](drivers/opensense/README.md))

@@ -6,8 +6,11 @@ Files: *
 Copyright: 2026 Enthony Araujo
 License: GPL-3.0-or-later
 
-Files: drivers/Linuwu-Sense/*
+Files: drivers/opensense/src/opensense.c
 Copyright: 0x7375646F and Linuwu-Sense contributors
+           2007-2009 Carlos Corbacho
+           2005-2007 E.M. Smith
+           2026 Enthony Araujo (OpenSense modifications)
 License: GPL-3.0-only
 
 License: GPL-3.0-or-later

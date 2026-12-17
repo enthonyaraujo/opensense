@@ -1,8 +1,8 @@
 # Fan controls and telemetry
 
-OpenSense Driver includes two fan patches by Enthony Araujo based on Linuwu-Sense
-at revision `4483b6c38b9bb963ac9ada9ca476578e0c63cc08`.
-The upstream copyright and license notices remain in the packaged source.
+The [OpenSense Driver source](../drivers/opensense/src/opensense.c) includes
+the fan control and telemetry changes by Enthony Araujo. Its upstream
+copyright and license notices remain in the packaged source.
 
 ## What the driver reports
 
@@ -46,12 +46,12 @@ The Linux mapping derives from the V4 sensor IDs and the existing driver's
 support mask. SYS1 is omitted to avoid duplicating CPU RPM. Manual control
 of extra fans, fan curves and GPU overclocking remain unverified and disabled.
 A hardware check still needs a compatible machine with each optional channel
-and the patched module loaded.
+and the OpenSense Driver module loaded.
 
 ## Reproduce without installing
 
-Run from a checkout with the pinned submodule initialized, GNU patch, sed,
-Meson, GTK4 development files and matching kernel headers.
+Run from a checkout with sed, Meson, GTK4 development files and matching
+kernel headers.
 
 ```sh
 meson setup build-driver -Dpackage_driver=true -Dwerror=true --prefix=/usr
@@ -61,7 +61,7 @@ meson install -C build-driver --destdir "$PWD/build-driver/stage"
 make -C build-driver/stage/usr/src/opensense-driver-*
 ```
 
-The driver tests compile selected functions from the patched source with a
+The driver tests compile selected functions from the driver source with a
 simulated ACPI transport. They check command order, failure at every step,
 invalid responses, and channel visibility. They do not exercise the kernel
 locking implementation or physical cooling response.

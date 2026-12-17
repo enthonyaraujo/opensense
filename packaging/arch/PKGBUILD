@@ -8,23 +8,14 @@ url="https://github.com/enthonyaraujo/opensense"
 license=('GPL-3.0-or-later' 'GPL-3.0-only')
 install=opensense.install
 depends=('gtk4' 'glib2' 'polkit' 'dkms' 'linux-headers' 'shadow')
-makedepends=('meson' 'ninja' 'gcc' 'git' 'patch')
+makedepends=('meson' 'ninja' 'gcc')
 optdepends=(
   'nvidia-utils: for wake-safe NVIDIA NVML GPU telemetry'
 )
-_linuwu_commit=4483b6c38b9bb963ac9ada9ca476578e0c63cc08
-# Use the same local source archive as the RPM build, including unreleased patches.
+# Use the same source archive as the RPM build.
 source=("${pkgname}-${pkgver}.tar.gz"
-        "Linuwu-Sense::git+https://github.com/0x7375646F/Linuwu-Sense.git#commit=${_linuwu_commit}"
         '80-opensense-driver.hook')
-sha256sums=('SKIP' 'SKIP' 'c7f7774bb56c7e4dbc8af750f1645de4a1d0694e0b966987769f998a8f4120d2')
-
-prepare() {
-  test -f "${pkgname}-${pkgver}/packaging/dkms/patches/0003-opensense-driver.patch" || return 1
-  local driver="${pkgname}-${pkgver}/drivers/Linuwu-Sense"
-  install -Dm644 Linuwu-Sense/src/linuwu_sense.c "$driver/src/linuwu_sense.c"
-  install -Dm644 Linuwu-Sense/LICENSE "$driver/LICENSE"
-}
+sha256sums=('SKIP' 'c7f7774bb56c7e4dbc8af750f1645de4a1d0694e0b966987769f998a8f4120d2')
 
 build() {
   arch-meson "${pkgname}-${pkgver}" build --libexecdir=lib/opensense -Dpackage_driver=true

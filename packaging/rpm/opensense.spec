@@ -5,15 +5,12 @@ Summary:        Native GTK4 hardware monitor and control frontend for Acer lapto
 
 License:        GPL-3.0-or-later AND GPL-3.0-only
 URL:            https://github.com/enthonyaraujo/opensense
-%global linuwu_commit 4483b6c38b9bb963ac9ada9ca476578e0c63cc08
 Source0:        %{name}-%{version}.tar.gz
-Source1:        https://github.com/0x7375646F/Linuwu-Sense/archive/%{linuwu_commit}.tar.gz
 ExclusiveArch:  x86_64
 
 BuildRequires:  gcc
 BuildRequires:  meson >= 0.61
 BuildRequires:  ninja-build
-BuildRequires:  patch
 BuildRequires:  pkgconfig(gtk4) >= 4.8
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gio-2.0)
@@ -29,13 +26,11 @@ Recommends:     kernel-devel-matched
 OpenSense is a native C and GTK4 desktop application inspired by Acer NitroSense,
 providing hardware monitoring and control on Linux via OpenSense Driver, based on Linuwu-Sense.
 
-This package includes the Linuwu-Sense source and builds the module through
+This package includes the OpenSense Driver source and builds the module through
 DKMS during installation when matching kernel headers exist.
 
 %prep
-%autosetup -a 1
-install -Dm644 Linuwu-Sense-%{linuwu_commit}/src/linuwu_sense.c drivers/Linuwu-Sense/src/linuwu_sense.c
-install -Dm644 Linuwu-Sense-%{linuwu_commit}/LICENSE drivers/Linuwu-Sense/LICENSE
+%autosetup
 
 %build
 %meson -Dpackage_driver=true
