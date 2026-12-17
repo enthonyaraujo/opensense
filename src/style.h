@@ -52,6 +52,7 @@ static const char OPENSENSE_CSS_1[] =
 "}\n"
 ".scrim { background: rgba(0, 0, 0, 0.65); }\n"
 ".drawer-title { color: @os_ink; font-size: 20px; font-weight: 800; }\n"
+".driver-card { background: @os_panel; border: 1px solid @os_edge; border-radius: 3px; padding: 10px 12px; }\n"
 ".driver-state { color: @os_ink; font-weight: 700; }\n"
 ".warn-text { color: @os_amber; font-size: 12px; }\n"
 ".toast {\n"
