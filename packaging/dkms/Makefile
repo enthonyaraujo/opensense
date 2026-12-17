@@ -1,4 +1,4 @@
-obj-m := src/linuwu_sense.o
+obj-m := src/opensense.o
 
 KVER ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KVER)/build

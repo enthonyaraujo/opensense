@@ -1,0 +1,10 @@
+post_upgrade() {
+  # Older package hooks only match the previous /usr/src directory.
+  case "$2" in
+    0.1.*|0.2.0-[12]) /usr/lib/opensense/opensense-driver-package upgrade ;;
+  esac
+}
+
+pre_remove() {
+  /usr/lib/opensense/opensense-driver-package remove current
+}

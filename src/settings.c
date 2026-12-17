@@ -462,7 +462,7 @@ static void rebuild_hardware_tab(SettingsDrawer *sd) {
         g_string_append(unavail, "CoolBoost");
 
     if (available_count == 0 && !sd->sample.driver) {
-        GtkWidget *empty = s_label("Load Linuwu-Sense in the Driver tab to inspect and change hardware switches.", "subtle");
+        GtkWidget *empty = s_label("Load OpenSense Driver in the Driver tab to inspect and change hardware switches.", "subtle");
         gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
         s_add(sd->hw_box, empty);
     }
@@ -670,7 +670,7 @@ static void update_driver_ui(SettingsDrawer *sd) {
 
     gtk_label_set_text(GTK_LABEL(sd->drv_guidance_lbl), d->guidance);
     gtk_label_set_text(GTK_LABEL(sd->drv_log_lbl),
-                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent linuwu_sense or acer_wmi kernel messages.");
+                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent OpenSense Driver or acer_wmi kernel messages.");
 
     gboolean can_act = d->helper_available && !sd->busy && d->is_acer_hardware;
     gboolean has_src = d->source_dir[0] != '\0';
@@ -832,22 +832,22 @@ static void prompt_driver_action(SettingsDrawer *sd, DriverAction action, const 
 
 static void on_btn_install(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install Linuwu-Sense driver");
+    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install OpenSense Driver");
 }
 
 static void on_btn_repair(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild Linuwu-Sense");
+    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild OpenSense Driver");
 }
 
 static void on_btn_load(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load Linuwu-Sense module");
+    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load OpenSense Driver");
 }
 
 static void on_btn_uninstall(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall Linuwu-Sense driver");
+    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall OpenSense Driver");
 }
 
 static void on_btn_refresh_drv(GtkButton *b, gpointer data) {

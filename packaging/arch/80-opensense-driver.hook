@@ -2,9 +2,9 @@
 Operation = Install
 Operation = Upgrade
 Type = Path
-Target = usr/src/opensense-linuwu-sense-*/dkms.conf
+Target = usr/src/opensense-driver-*/dkms.conf
 
 [Action]
-Description = Activating the OpenSense driver after DKMS
+Description = Activating the OpenSense Driver after DKMS
 When = PostTransaction
-Exec = /usr/lib/opensense/opensense-driver-package start
+Exec = /usr/lib/opensense/opensense-driver-package upgrade

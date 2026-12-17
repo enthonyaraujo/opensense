@@ -1,7 +1,7 @@
 # Fan controls and telemetry
 
-OpenSense applies two patches to Linuwu-Sense at revision
-`4483b6c38b9bb963ac9ada9ca476578e0c63cc08`. Both patches are by Enthony Araujo.
+OpenSense Driver includes two fan patches by Enthony Araujo based on Linuwu-Sense
+at revision `4483b6c38b9bb963ac9ada9ca476578e0c63cc08`.
 The upstream copyright and license notices remain in the packaged source.
 
 ## What the driver reports
@@ -58,7 +58,7 @@ meson setup build-driver -Dpackage_driver=true -Dwerror=true --prefix=/usr
 meson compile -C build-driver
 meson test -C build-driver --print-errorlogs
 meson install -C build-driver --destdir "$PWD/build-driver/stage"
-make -C build-driver/stage/usr/src/opensense-linuwu-sense-*
+make -C build-driver/stage/usr/src/opensense-driver-*
 ```
 
 The driver tests compile selected functions from the patched source with a

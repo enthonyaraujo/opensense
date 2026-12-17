@@ -34,7 +34,8 @@ typedef struct {
 
     /* Module & conflicts */
     gboolean module_installed; /* .ko exists for running kernel */
-    gboolean module_loaded;    /* /sys/module/linuwu_sense */
+    gboolean module_loaded;    /* opensense or legacy linuwu_sense */
+    gboolean legacy_module_loaded;
     gboolean acer_wmi_loaded;  /* /sys/module/acer_wmi */
     gboolean acer_wmi_blacklisted;
 

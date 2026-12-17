@@ -677,7 +677,7 @@ static void sync_profile_buttons(App *a) {
         }
 
         if (a->profile_count == 0) {
-            GtkWidget *empty = os_label("Unavailable until Linuwu-Sense is loaded.", "subtle");
+            GtkWidget *empty = os_label("Unavailable until OpenSense Driver is loaded.", "subtle");
             gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
             gtk_grid_attach(GTK_GRID(a->profile_box), empty, 0, 0, 2, 1);
         }
@@ -855,7 +855,7 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     }
 
     if (!s->driver) {
-        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load Linuwu-Sense in Settings to enable fan control.");
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load OpenSense Driver in Settings to enable fan control.");
     } else if (active_mode == SENSE_FAN_MODE_UNKNOWN && s->fan_available) {
         gtk_label_set_text(GTK_LABEL(a->fan_hint), "Fan settings unconfirmed. Select a mode to apply it.");
     } else if (active_mode == 0) {
