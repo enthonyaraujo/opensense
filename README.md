@@ -6,8 +6,7 @@ Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops 
 
 | Nitro | Predator |
 | --- | --- |
-| ![PNSense Nitro dashboard with orange accents and temperature indicators](docs/images/pnsense.png) | ![PNSense Predator dashboard with cyan accents on dark blue](docs/images/pnsense-predator.png) |
-| Captured on an Acer Nitro ANV15-51 | Captured with a simulated Predator DMI identity |
+| ![PNSense Nitro dashboard with orange accents and red temperatures](docs/images/pnsense.png) | ![PNSense Predator dashboard with cyan accents on dark blue](docs/images/pnsense-predator.png) |
 
 ## Features
 
