@@ -2,7 +2,14 @@
 
 Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops on Linux, powered by **PNSense Driver**, based on [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense).
 
-![PNSense dashboard](docs/images/pnsense.png)
+## Nitro theme comparison
+
+Both screenshots were captured at 1100 × 700 on an Acer Nitro ANV15-51 under GNOME Wayland. The layout is the same in both captures.
+
+| Previous palette | Updated palette |
+| --- | --- |
+| ![PNSense with red controls and fan rings](docs/images/pnsense-nitro-before.png) | ![PNSense with orange controls and fan rings and red temperature indicators](docs/images/pnsense.png) |
+| Deep red accents | NitroSense-inspired orange accents with red temperature indicators |
 
 ## Features
 
