@@ -27,6 +27,8 @@ Upgrade OpenSense in place. If `linuwu_sense` is running, the app continues usin
 
 The migration keeps group members and the numeric group ID. It renames the managed group to `opensense` when safe and keeps `linuwu_sense` when both groups exist or a separate Linuwu-Sense installation uses it. Only OpenSense-owned DKMS registrations are retired. Replaced legacy configuration files are backed up with the suffix `.opensense-backup`. If a custom startup rule explicitly loads the old module, review it before rebooting.
 
+If OpenSense previously kept `linuwu_sense` for a separate Linuwu-Sense installation, a later package upgrade renames the group and updates the OpenSense permission rules once that installation and module are gone, provided the name `opensense` is available.
+
 ## Build from Source
 
 ```bash

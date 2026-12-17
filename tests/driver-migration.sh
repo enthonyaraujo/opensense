@@ -24,7 +24,7 @@ case "$tool" in
     id) echo 0 ;;
     getent) grep "^$2:" "$root/group" ;;
     groupadd) echo "$2:x:950:" >> "$root/group" ;;
-    groupmod) sed -i "s/^$3:/$2:/" "$root/group" ;;
+    groupmod) [[ ! -e "$root/groupmod-fail" ]] || exit 1; sed -i "s/^$3:/$2:/" "$root/group" ;;
     dkms)
         case "$1" in
             status) if [[ -f "$root/installed" ]]; then echo "$2, 7.3.8, x86_64: installed"; fi ;;
@@ -36,7 +36,12 @@ case "$tool" in
                     rmdir "$root/var/lib/dkms/$2"
                 fi ;;
         esac ;;
-    modinfo) [[ ${!#} == linuwu_sense || ( ${2:-} != 7.3.7 && -e "$root/installed" ) ]] ;;
+    modinfo)
+        if [[ ${!#} == linuwu_sense ]]; then
+            [[ ${2:-} == 7.3.7 || -e "$root/manual-legacy" ]]
+        else
+            [[ ${2:-} != 7.3.7 && -e "$root/installed" ]]
+        fi ;;
     modprobe) [[ $1 != opensense || ! -e "$root/reject" ]] ;;
     chgrp) echo "$1" > "$root/last-group" ;;
 esac
@@ -118,6 +123,43 @@ grep -qx linuwu_sense "$root/last-group"
 grep -qx 'opensense:x:949:alice,bob' "$root/group"
 grep -qx 'linuwu_sense:x:951:carol' "$root/group"
 if grep -q '^dkms remove linuwu' "$root/calls"; then exit 1; fi
+
+# An upgrade can revisit the group's name after standalone Linuwu-Sense
+# is removed. Reproduce an existing OpenSense installation using the old GID.
+echo 'linuwu_sense:x:949:alice,bob' > "$root/group"
+expected_legacy='# Managed by OpenSense Driver (linuwu_sense)'
+expected_current='# Managed by OpenSense Driver (opensense)'
+tmpfiles="$root/etc/tmpfiles.d/opensense.conf"
+udev="$root/etc/udev/rules.d/99-opensense.rules"
+opensense-driver-package sync
+grep -qxF "$expected_legacy" "$tmpfiles"
+rmdir "$root/var/lib/dkms/linuwu-sense/"{1.0,}
+touch "$root/manual-legacy"
+opensense-driver-package sync
+grep -qxF "$expected_legacy" "$tmpfiles"
+unlink "$root/manual-legacy"
+mkdir "$root/sys/module/linuwu_sense"
+opensense-driver-package sync
+grep -qxF "$expected_legacy" "$tmpfiles"
+rmdir "$root/sys/module/linuwu_sense"
+touch "$root/groupmod-fail"
+opensense-driver-package sync
+opensense-driver-package activate
+grep -qxF "$expected_legacy" "$tmpfiles"
+grep -qx linuwu_sense "$root/last-group"
+unlink "$root/groupmod-fail"
+opensense-driver-package sync
+grep -qx 'opensense:x:949:alice,bob' "$root/group"
+grep -qxF "$expected_current" "$tmpfiles"
+grep -qxF "$expected_current" "$udev"
+if grep -q 'root linuwu_sense' "$tmpfiles"; then exit 1; fi
+opensense-driver-package activate
+grep -qx opensense "$root/last-group"
+test "$(stat -c %a "$root/sys/module/opensense/$base/fan_speed")" = 664
+mv "$root/calls" "$root/previous-calls"
+opensense-driver-package sync
+if grep -Eq '^group(mod|add) ' "$root/calls"; then exit 1; fi
+
 mv "$root/sys/module/opensense" "$root/inactive"
 mkdir "$root/sys/module/acer_wmi"
 touch "$root/reject"

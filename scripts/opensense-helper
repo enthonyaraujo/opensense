@@ -64,6 +64,20 @@ find_platform_profile_path() {
     return 1
 }
 
+# A standalone module can still be loaded or installed outside DKMS.
+legacy_module_present() {
+    local slot
+    [[ -d /sys/module/linuwu_sense ]] && return 0
+    command -v modinfo >/dev/null || return 0
+    for slot in /lib/modules/*; do
+        [[ -d "$slot" ]] || continue
+        if modinfo -k "${slot##*/}" linuwu_sense >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Preserve the numeric GID so existing sessions and file ownership keep working.
 # If both groups exist, never merge two possibly unrelated sets of users.
 configure_permissions() {
@@ -82,8 +96,11 @@ configure_permissions() {
         if getent group linuwu_sense | grep -q '^[^:]*:[^:]*:0:'; then
             die "Refusing to migrate GID 0."
         fi
-        if (( has_rules || has_tmp )) && ! getent group opensense >/dev/null &&
-            [[ ! -d /var/lib/dkms/linuwu-sense && ! -d /var/lib/dkms/linuwu_sense ]]; then
+        if ! getent group opensense >/dev/null &&
+            [[ ! -d /var/lib/dkms/linuwu-sense && ! -d /var/lib/dkms/linuwu_sense ]] &&
+            { (( has_rules || has_tmp )) ||
+                { grep -qsFx '# Managed by OpenSense Driver (linuwu_sense)' "$TMPFILES_FILE" &&
+                    ! legacy_module_present; }; }; then
             groupmod -n opensense linuwu_sense || GROUPNAME=linuwu_sense
         elif ! grep -qsFx '# Managed by OpenSense Driver (opensense)' "$TMPFILES_FILE"; then
             GROUPNAME=linuwu_sense
