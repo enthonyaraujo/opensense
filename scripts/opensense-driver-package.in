@@ -214,6 +214,10 @@ remove_rules() {
 
 remove_driver() {
     local status
+    if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null &&
+       ! systemd-detect-virt --quiet --chroot && ! systemd-detect-virt --quiet --container; then
+        systemctl stop opensense-gpu.service || true
+    fi
     status="$(dkms status "$driver")" || return
     if [[ -n "$status" ]]; then
         dkms remove "$driver" --all

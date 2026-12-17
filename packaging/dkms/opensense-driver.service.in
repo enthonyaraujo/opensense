@@ -1,6 +1,7 @@
 [Unit]
 Description=Activate OpenSense Driver (based on Linuwu-Sense)
 After=systemd-modules-load.service dkms.service
+Wants=opensense-gpu.service
 ConditionVirtualization=!container
 
 [Service]

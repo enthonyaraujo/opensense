@@ -31,9 +31,18 @@ c_args = [
 
 backend = static_library(
   'sense',
-  ['src/backend.c', 'src/driver.c'],
+  ['src/backend.c', 'src/driver.c', 'src/gpu-profile.c'],
   c_args: c_args,
   dependencies: [glib, gio, dl],
+)
+
+executable(
+  'opensense-gpu',
+  'src/gpu-service.c',
+  link_with: backend,
+  dependencies: [glib, gio, dl],
+  install: true,
+  install_dir: libexecdir,
 )
 
 executable(
@@ -152,6 +161,12 @@ if native_driver
     args: [files('tests/driver-migration.sh'), files('scripts/opensense-helper'), driver_lifecycle])
 endif
 system_unit_dir = prefix / 'lib/systemd/system'
+configure_file(
+  input: 'data/opensense-gpu.service.in',
+  output: 'opensense-gpu.service',
+  configuration: {'LIBEXECDIR': libexecdir},
+  install_dir: system_unit_dir,
+)
 configure_file(
   input: 'packaging/dkms/opensense-driver.service.in',
   output: 'opensense-driver.service',

@@ -1,0 +1,24 @@
+[Unit]
+Description=OpenSense NVIDIA profile adjustments
+After=opensense-driver.service
+ConditionVirtualization=!container
+ConditionPathExists=/sys/module/opensense/drivers/platform:acer-wmi/acer-wmi/nitro_sense
+
+[Service]
+Type=simple
+ExecStart=@LIBEXECDIR@/opensense-gpu
+Restart=on-failure
+RestartSec=10
+RuntimeDirectory=opensense-gpu
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN

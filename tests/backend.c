@@ -2,6 +2,7 @@
 
 #include "backend.h"
 #include "driver.h"
+#include "gpu-profile.h"
 
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -487,6 +488,110 @@ static void test_missing_driver_kernel_mismatch_and_legacy_profile(void) {
     rm_rf(root);
 }
 
+static void test_gpu_board_and_profile(void) {
+    g_autofree char *root = g_dir_make_tmp("opensense-gpu-XXXXXX", NULL);
+    g_assert_nonnull(root);
+    const char *profile = "/sys/module/opensense/drivers/platform:acer-wmi/acer-wmi/"
+                          "platform-profile/platform-profile-0/profile";
+    write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/class", "0x030000\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/vendor", "0x10de\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/device", "0x25ac\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/subsystem_vendor", "0x1025\n");
+    g_assert_null(gpu_find_board(root));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/subsystem_device", "0x171e\n");
+    g_autofree char *board = gpu_find_board(root);
+    g_assert_nonnull(board);
+    g_assert_false(gpu_is_awake(board));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/power/runtime_status", "suspended\n");
+    g_assert_false(gpu_is_awake(board));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/power/runtime_status", "active\n");
+    g_assert_true(gpu_is_awake(board));
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "balanced-performance\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
+    g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_DEFAULT);
+    g_assert_cmpint(gpu_read_mode(root, -1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "performance\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "quiet\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_QUIET);
+    g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "low-power\n");
+    g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_ECO);
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-52\n");
+    g_assert_null(gpu_find_board(root));
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/device", "0x25ad\n");
+    g_assert_null(gpu_find_board(root));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/device", "0x25ac\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:03:00.0/class", "0x030200\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:03:00.0/vendor", "0x10de\n");
+    g_assert_null(gpu_find_board(root));
+    rm_rf(root);
+}
+
+typedef struct {
+    ClockRange range;
+    int writes;
+    gboolean deny, fail_readback;
+} FakeClock;
+
+static int read_offset(void *device, ClockRange *range) {
+    FakeClock *gpu = device;
+    *range = gpu->range;
+    return gpu->fail_readback && gpu->writes;
+}
+
+static int write_offset(void *device, int value) {
+    FakeClock *gpu = device;
+    if (gpu->deny)
+        return 1;
+    gpu->writes++;
+    gpu->range.current = value;
+    return 0;
+}
+
+static void test_gpu_transitions(void) {
+    FakeClock gpu = {.range = {0, -1000, 1000}};
+    ClockControl control = {&gpu, read_offset, write_offset};
+    ClockState state = {0};
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_true(state.owned);
+    g_assert_cmpint(gpu.range.current, ==, 100);
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_cmpint(gpu.writes, ==, 1);
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_cmpint(gpu.range.current, ==, 0);
+    g_assert_false(state.owned);
+    gpu.range.maximum = 90;
+    g_assert_false(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_cmpint(gpu.writes, ==, 2);
+    gpu.range.maximum = 1000;
+    gpu.deny = TRUE;
+    g_assert_false(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_false(state.owned);
+    gpu.deny = FALSE;
+    gpu.writes = 0;
+    gpu.fail_readback = TRUE;
+    g_assert_false(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_true(state.owned);
+    gpu.fail_readback = FALSE;
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_cmpint(gpu.range.current, ==, 0);
+    gpu.range.current = 100; /* Identical value, set by a different utility. */
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_cmpint(gpu.range.current, ==, 100);
+    gpu.range.current = 0;
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    gpu.range.current = 65;
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_false(state.owned);
+    g_assert_cmpint(gpu.range.current, ==, 65);
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/sense/fans/parse_and_policy", test_fan_parse_and_policy);
@@ -497,5 +602,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/sense/integration/writes_and_permissions", test_writes_validation_and_permissions);
     g_test_add_func("/sense/driver/missing_mismatch_and_legacy", test_missing_driver_kernel_mismatch_and_legacy_profile);
     g_test_add_func("/sense/driver/upgrade", test_driver_upgrade);
+    g_test_add_func("/sense/gpu/model_and_mode", test_gpu_board_and_profile);
+    g_test_add_func("/sense/gpu/offsets", test_gpu_transitions);
     return g_test_run();
 }

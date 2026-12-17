@@ -58,12 +58,14 @@ fi
 %doc README.md
 %{_bindir}/opensense
 %{_libexecdir}/opensense-helper
+%{_libexecdir}/opensense-gpu
 %{_libexecdir}/opensense-nitro-shortcut
 %{_sysconfdir}/xdg/autostart/opensense-nitro-shortcut.desktop
 %{_libexecdir}/opensense-driver-package
 %{_prefix}/src/opensense-driver-*
 %{_prefix}/lib/modprobe.d/opensense-driver.conf
 %{_prefix}/lib/systemd/system/opensense-driver.service
+%{_prefix}/lib/systemd/system/opensense-gpu.service
 %{_prefix}/lib/systemd/system/multi-user.target.wants/opensense-driver.service
 %{_datadir}/applications/io.github.enthonyaraujo.opensense.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.enthonyaraujo.opensense.svg
