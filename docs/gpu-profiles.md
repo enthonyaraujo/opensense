@@ -4,12 +4,12 @@ The verified combination is **Acer Nitro ANV15-51**, NVIDIA PCI ID
 `10de:25ac`, subsystem `1025:171e` (RTX 3050 Laptop 6 GB). Other boards,
 including other GPUs sold under this laptop name, keep their normal thermal
 profiles. Missing identification, multiple NVIDIA display devices or a
-missing OpenSense platform profile disable these adjustments.
+missing PNSense platform profile disable these adjustments.
 
 | Display name | Kernel profile | Additional behavior |
 | --- | --- | --- |
 | Performance | `balanced-performance` | Request +100 MHz graphics offset on AC |
-| Balanced | `balanced` | Release OpenSense adjustments |
+| Balanced | `balanced` | Release PNSense adjustments |
 | Quiet | `quiet` | Request WhisperMode on AC when supported |
 | Eco | `low-power` | Request WhisperMode when supported. On battery, reduce screen brightness and volume and turn off supported keyboard lighting |
 
@@ -19,9 +19,9 @@ by the new services.
 
 ## Graphics clock
 
-The packaged driver unit starts `opensense-gpu.service`. This system service
+The packaged driver unit starts `pnsense-gpu.service`. This system service
 has no command socket and accepts no user-supplied clock values. It follows
-the **actual** OpenSense Driver profile, including changes from hotkeys and
+the **actual** PNSense Driver profile, including changes from hotkeys and
 other software. A dedicated service handles graphics writes because the
 [NVML clock offset API](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
 can require administrator privileges. The GTK process runs as the regular user.
@@ -36,22 +36,22 @@ A suspended GPU is reconciled on wake. A private runtime file tracks
 ownership across automatic service restarts. The offset is a tuning request.
 Actual clock and FPS gains vary.
 
-Check the service journal with `journalctl -b -u opensense-gpu.service`.
-Running the installed libexec tool `opensense-gpu --check` reads the range
+Check the service journal with `journalctl -b -u pnsense-gpu.service`.
+Running the installed libexec tool `pnsense-gpu --check` reads the range
 and current offset without setting either. This explicit check may wake the
 GPU. To keep the firmware profiles without automatic graphics overclocking,
-use `sudo systemctl mask --now opensense-gpu.service`. Unmask and start it
+use `sudo systemctl mask --now pnsense-gpu.service`. Unmask and start it
 to opt back in.
 
 ## Session features
 
-The existing user service `opensense-power.service` applies session features
-only when the active profile matches the saved OpenSense plan for this power
+The existing user service `pnsense-power.service` applies session features
+only when the active profile matches the saved PNSense plan for this power
 source. It never invokes Polkit for these features.
 
 - WhisperMode requires NVIDIA's optional native NVAPI JPAC controls, a
   single GPU and a positive support notification. If any check fails,
-  OpenSense leaves WhisperMode alone. It never substitutes a frame limiter
+  PNSense leaves WhisperMode alone. It never substitutes a frame limiter
   or forces fan speeds. Existing active WhisperMode is preserved. On a new
   request, the target is Quiet with a 45 FPS minimum. A rejected follow-up
   command triggers a disable request. The Linux 620.85.02 driver tested on
@@ -73,4 +73,4 @@ Performance selects Extreme, while Turbo is a distinct firmware mode.
 The native WhisperMode control sequence uses the numeric value 45 even
 though a diagnostic string mentions 60. The Windows interface is not a
 guarantee of driver support on Linux. No Acer binaries or configuration
-files are needed to build or run OpenSense.
+files are needed to build or run PNSense.

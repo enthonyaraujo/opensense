@@ -2,10 +2,10 @@
 set -e
 
 if [ "$1" = configure ]; then
-    /usr/libexec/opensense-driver-package sync || :
+    /usr/libexec/pnsense-driver-package sync || :
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || :
-        deb-systemd-invoke start opensense-driver.service || :
+        deb-systemd-invoke start pnsense-driver.service || :
     fi
 fi
 

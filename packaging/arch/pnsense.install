@@ -1,0 +1,3 @@
+pre_remove() {
+  /usr/lib/pnsense/pnsense-driver-package remove current
+}

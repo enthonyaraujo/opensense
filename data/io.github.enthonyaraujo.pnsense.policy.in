@@ -3,13 +3,13 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>OpenSense</vendor>
-  <vendor_url>https://github.com/enthonyaraujo/opensense</vendor_url>
-  <icon_name>io.github.enthonyaraujo.opensense</icon_name>
+  <vendor>PNSense</vendor>
+  <vendor_url>https://github.com/enthonyaraujo/pnsense</vendor_url>
+  <icon_name>io.github.enthonyaraujo.pnsense</icon_name>
 
-  <action id="io.github.enthonyaraujo.opensense.helper">
-    <description>Manage OpenSense Driver and Acer hardware controls</description>
-    <message>Authentication is required to manage OpenSense Driver or apply hardware controls.</message>
+  <action id="io.github.enthonyaraujo.pnsense.helper">
+    <description>Manage PNSense Driver and Acer hardware controls</description>
+    <message>Authentication is required to manage PNSense Driver or apply hardware controls.</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

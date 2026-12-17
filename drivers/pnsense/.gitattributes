@@ -1,0 +1,2 @@
+# Preserve the imported kernel source byte for byte.
+src/pnsense.c whitespace=-blank-at-eol,-space-before-tab

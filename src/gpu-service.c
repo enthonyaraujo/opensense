@@ -8,7 +8,7 @@
 #include <signal.h>
 #include <string.h>
 
-#define OWNER_FILE "/run/opensense-gpu/owner"
+#define OWNER_FILE "/run/pnsense-gpu/owner"
 
 /* NVML nvmlClockOffset_v1_t. Zero selects graphics and P0. Load at runtime
  * so packages remain usable without the NVIDIA driver or CUDA SDK. */

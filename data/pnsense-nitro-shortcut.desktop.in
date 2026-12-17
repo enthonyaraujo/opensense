@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=PNSense session migration and Nitro shortcut
+Exec="@LIBEXECDIR@/pnsense-nitro-shortcut"
+NoDisplay=true

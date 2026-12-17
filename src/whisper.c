@@ -119,7 +119,7 @@ void whisper_sync(gboolean quiet, gboolean awake) {
     if (owned || attempted || (flags & (KNOWN | SUPPORTED)) != (KNOWN | SUPPORTED))
         return;
     attempted = TRUE;
-    if (flags & ENABLED) /* Already managed outside OpenSense. */
+    if (flags & ENABLED) /* Already managed outside PNSense. */
         return;
     if (!send_control(ENABLE, 1))
         return;

@@ -1,10 +1,10 @@
 [Unit]
-Description=OpenSense AC/Battery Power Plan Switcher
+Description=PNSense AC/Battery Power Plan Switcher
 After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=@BINDIR@/opensense --power-daemon
+ExecStart=@BINDIR@/pnsense --power-daemon
 Restart=on-failure
 RestartSec=5
 

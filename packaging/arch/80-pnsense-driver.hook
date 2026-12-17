@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/src/pnsense-driver-*/dkms.conf
+
+[Action]
+Description = Activating the PNSense Driver after DKMS
+When = PostTransaction
+Exec = /usr/lib/pnsense/pnsense-driver-package upgrade

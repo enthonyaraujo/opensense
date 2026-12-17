@@ -1,4 +1,4 @@
-obj-m := src/opensense.o
+obj-m := src/pnsense.o
 
 KVER ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KVER)/build

@@ -1,2 +1,2 @@
 option('package_driver', type: 'boolean', value: false,
-       description: 'Install the OpenSense Driver DKMS payload for a native package')
+       description: 'Install the PNSense Driver DKMS payload for a native package')

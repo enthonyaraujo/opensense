@@ -3,7 +3,7 @@ set -e
 
 case "$1" in
     remove|deconfigure)
-        /usr/libexec/opensense-driver-package remove current || :
+        /usr/libexec/pnsense-driver-package remove current || :
         ;;
 esac
 

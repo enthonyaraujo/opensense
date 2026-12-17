@@ -3,7 +3,7 @@
 #include <string.h>
 
 /* Only change a value once on entry. Restore it only if the same device
- * still has exactly the value OpenSense wrote. */
+ * still has exactly the value PNSense wrote. */
 static int read_level(const char *device, const char *attr) {
     g_autofree char *path = g_build_filename("/sys/class", device, attr, NULL);
     g_autofree char *value = NULL;

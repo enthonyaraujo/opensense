@@ -1,15 +1,15 @@
 [Unit]
-Description=OpenSense NVIDIA profile adjustments
-After=opensense-driver.service
+Description=PNSense NVIDIA profile adjustments
+After=pnsense-driver.service
 ConditionVirtualization=!container
-ConditionPathExists=/sys/module/opensense/drivers/platform:acer-wmi/acer-wmi/nitro_sense
+ConditionPathExists=/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/nitro_sense
 
 [Service]
 Type=simple
-ExecStart=@LIBEXECDIR@/opensense-gpu
+ExecStart=@LIBEXECDIR@/pnsense-gpu
 Restart=on-failure
 RestartSec=10
-RuntimeDirectory=opensense-gpu
+RuntimeDirectory=pnsense-gpu
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=restart
 NoNewPrivileges=yes

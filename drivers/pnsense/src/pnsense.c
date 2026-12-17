@@ -44,11 +44,12 @@
  #include <linux/io.h>
  
  MODULE_AUTHOR("Carlos Corbacho");
- /* OpenSense, Enthony Araujo, 2026-12-17: downstream driver identity. */
+ /* PNSense, Enthony Araujo, 2026-12-17: downstream driver identity. */
  MODULE_AUTHOR("0x7375646F and Linuwu-Sense contributors");
- MODULE_AUTHOR("Enthony Araujo (OpenSense modifications)");
- MODULE_DESCRIPTION("OpenSense Driver for Acer Nitro and Predator, based on Linuwu-Sense");
+ MODULE_AUTHOR("Enthony Araujo (PNSense modifications)");
+ MODULE_DESCRIPTION("PNSense Driver for Acer Nitro and Predator, based on Linuwu-Sense");
  MODULE_LICENSE("GPL");
+ MODULE_VERSION("0.1.0");
  
  /*
   * Magic Number
@@ -160,7 +161,7 @@
     ACER_WMID_SENSOR_CPU_FAN_SPEED		= 0x02,
     ACER_WMID_SENSOR_EXTERNAL_TEMPERATURE_2 = 0x03,
     ACER_WMID_SENSOR_GPU_FAN_SPEED		= 0x06,
-    /* OpenSense, Enthony Araujo, 2026-12-17: optional V4 tachometers. */
+    /* PNSense, Enthony Araujo, 2026-12-17: optional V4 tachometers. */
     ACER_WMID_SENSOR_SYS2_FAN_SPEED = 0x08,
     ACER_WMID_SENSOR_GPU2_FAN_SPEED = 0x09,
     ACER_WMID_SENSOR_GPU_TEMPERATURE	= 0x0A,
@@ -2005,7 +2006,7 @@ static struct quirk_entry quirk_acer_nitro = {
   * WMID Gaming interface
   */
  
- /* OpenSense, Enthony Araujo, 2026-12-17: check fan acknowledgements. */
+ /* PNSense, Enthony Araujo, 2026-12-17: check fan acknowledgements. */
  static acpi_status acer_fan_ack(const union acpi_object *obj)
  {
      u8 code;

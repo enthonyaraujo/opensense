@@ -464,7 +464,7 @@ static void rebuild_hardware_tab(SettingsDrawer *sd) {
         g_string_append(unavail, "CoolBoost");
 
     if (available_count == 0 && !sd->sample.driver) {
-        GtkWidget *empty = s_label("Load OpenSense Driver in the Driver tab to inspect and change hardware switches.", "subtle");
+        GtkWidget *empty = s_label("Load PNSense Driver in the Driver tab to inspect and change hardware switches.", "subtle");
         gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
         s_add(sd->hw_box, empty);
     }
@@ -674,7 +674,7 @@ static void update_driver_ui(SettingsDrawer *sd) {
 
     gtk_label_set_text(GTK_LABEL(sd->drv_guidance_lbl), d->guidance);
     gtk_label_set_text(GTK_LABEL(sd->drv_log_lbl),
-                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent OpenSense Driver or acer_wmi kernel messages.");
+                       d->kernel_log_excerpt[0] ? d->kernel_log_excerpt : "No recent PNSense Driver or acer_wmi kernel messages.");
 
     gboolean can_act = d->helper_available && !sd->busy && d->is_acer_hardware;
     gboolean has_src = d->source_dir[0] != '\0';
@@ -836,22 +836,22 @@ static void prompt_driver_action(SettingsDrawer *sd, DriverAction action, const 
 
 static void on_btn_install(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install OpenSense Driver");
+    prompt_driver_action(data, DRIVER_ACTION_INSTALL, "Install PNSense Driver");
 }
 
 static void on_btn_repair(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild OpenSense Driver");
+    prompt_driver_action(data, DRIVER_ACTION_REPAIR, "Repair / rebuild PNSense Driver");
 }
 
 static void on_btn_load(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load OpenSense Driver");
+    prompt_driver_action(data, DRIVER_ACTION_LOAD, "Load PNSense Driver");
 }
 
 static void on_btn_uninstall(GtkButton *b, gpointer data) {
     (void)b;
-    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall OpenSense Driver");
+    prompt_driver_action(data, DRIVER_ACTION_UNINSTALL, "Uninstall PNSense Driver");
 }
 
 static void on_btn_refresh_drv(GtkButton *b, gpointer data) {
@@ -875,7 +875,7 @@ static void on_hotkey_clicked(GtkButton *b, gpointer data) {
             gtk_widget_add_css_class(sd->btn_hotkey, "on");
         else
             gtk_widget_remove_css_class(sd->btn_hotkey, "on");
-        emit_toast(sd, now_bound ? "NitroSense key bound to OpenSense" : "NitroSense key unbound");
+        emit_toast(sd, now_bound ? "NitroSense key bound to PNSense" : "NitroSense key unbound");
     } else {
         emit_toast(sd, err ? err->message : "Failed to update shortcut.");
     }
@@ -1057,7 +1057,7 @@ static GtkWidget *build_driver_tab(SettingsDrawer *sd) {
         gtk_widget_add_css_class(sd->btn_hotkey, "on");
     gtk_widget_set_sensitive(sd->btn_hotkey, hk_supported);
     if (!hk_supported)
-        gtk_widget_set_tooltip_text(sd->btn_hotkey, "Map XF86Launch1 to 'opensense' in your desktop settings.");
+        gtk_widget_set_tooltip_text(sd->btn_hotkey, "Map XF86Launch1 to 'pnsense' in your desktop settings.");
     g_signal_connect(sd->btn_hotkey, "clicked", G_CALLBACK(on_hotkey_clicked), sd);
     s_add(root, sd->btn_hotkey);
 

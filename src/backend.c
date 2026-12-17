@@ -6,11 +6,13 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <gio/gio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#define PNSENSE_MOD_BASE "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi"
 #define OPENSENSE_MOD_BASE "/sys/module/opensense/drivers/platform:acer-wmi/acer-wmi"
 #define LINUWU_MOD_BASE "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi"
 #define PLATFORM_DEV_BASE "/sys/bus/platform/devices/acer-wmi"
@@ -126,11 +128,12 @@ static gboolean path_writable(const char *path) {
 
 /* An upgrade may leave the old module running until reboot. */
 static char *driver_base_dir(void) {
-    gboolean current = sys_is_dir("/sys/module/opensense");
-    if (!current && !sys_is_dir("/sys/module/linuwu_sense"))
+    gboolean current = sys_is_dir("/sys/module/pnsense");
+    gboolean previous = sys_is_dir("/sys/module/opensense");
+    if (!current && !previous && !sys_is_dir("/sys/module/linuwu_sense"))
         return NULL;
 
-    g_autofree char *p1 = sys_path(current ? OPENSENSE_MOD_BASE : LINUWU_MOD_BASE);
+    g_autofree char *p1 = sys_path(current ? PNSENSE_MOD_BASE : previous ? OPENSENSE_MOD_BASE : LINUWU_MOD_BASE);
     if (g_file_test(p1, G_FILE_TEST_IS_DIR))
         return g_steal_pointer(&p1);
 
@@ -241,7 +244,7 @@ static gboolean write_sysfs_value(const char *path, const char *polkit_key,
     }
     if (geteuid() == 0) {
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_ACCES,
-                            "Do not run OpenSense as root.");
+                            "Do not run PNSense as root.");
         return FALSE;
     }
 
@@ -252,7 +255,7 @@ static gboolean write_sysfs_value(const char *path, const char *polkit_key,
             return write_via_polkit(polkit_key, trimmed, error);
         }
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_ACCES,
-                            "Permission denied. Configure OpenSense Driver permissions or use Driver setup.");
+                            "Permission denied. Configure PNSense Driver permissions or use Driver setup.");
         return FALSE;
     }
 
@@ -310,7 +313,7 @@ gboolean sense_find_platform_profile(char *profile_path, size_t profile_sz,
                 continue;
 
             g_autofree char *name = read_text_raw(n_file);
-            if (name && (!strcmp(name, "acer-wmi") || !strcmp(name, "opensense") || !strcmp(name, "linuwu_sense"))) {
+            if (name && (!strcmp(name, "acer-wmi") || !strcmp(name, "pnsense") || !strcmp(name, "opensense") || !strcmp(name, "linuwu_sense"))) {
                 if (profile_path)
                     g_strlcpy(profile_path, p_file, profile_sz);
                 if (choices_path)
@@ -454,9 +457,20 @@ int sense_read_ac_online(void) {
 }
 
 static char *power_plans_config_path(void) {
-    const char *override = g_getenv("OPENSENSE_CONFIG_DIR");
+    const char *override = g_getenv("PNSENSE_CONFIG_DIR");
     const char *base = (override && *override) ? override : g_get_user_config_dir();
-    return g_build_filename(base, "opensense", "power_plans.ini", NULL);
+    g_autofree char *dir = g_build_filename(base, "pnsense", NULL);
+    char *dest = g_build_filename(dir, "power_plans.ini", NULL);
+    if (!g_file_test(dest, G_FILE_TEST_EXISTS)) {
+        g_autofree char *old = g_build_filename(base, "opensense", "power_plans.ini", NULL);
+        if (g_file_test(old, G_FILE_TEST_IS_REGULAR) && g_mkdir_with_parents(dir, 0700) == 0) {
+            g_autoptr(GFile) src = g_file_new_for_path(old);
+            g_autoptr(GFile) dst = g_file_new_for_path(dest);
+            /* No overwrite, including concurrent startup of the UI and daemon. */
+            g_file_copy(src, dst, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL);
+        }
+    }
+    return dest;
 }
 
 void sense_load_power_plans(char *ac_profile, size_t ac_sz,
@@ -1227,7 +1241,7 @@ void sense_read(SenseBackend *b, SenseSample *s) {
     s->dgpu_power_state = SENSE_GPU_POWER_UNAVAILABLE;
     s->coolboost_supported = FALSE;
 
-    s->module_loaded = sys_is_dir("/sys/module/opensense") || sys_is_dir("/sys/module/linuwu_sense");
+    s->module_loaded = sys_is_dir("/sys/module/pnsense") || sys_is_dir("/sys/module/opensense") || sys_is_dir("/sys/module/linuwu_sense");
     g_autofree char *sdir = find_sense_dir(s->sense_family, sizeof(s->sense_family));
     s->driver = (sdir != NULL);
 

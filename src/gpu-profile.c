@@ -49,7 +49,7 @@ gboolean gpu_is_awake(const char *board) {
 GpuMode gpu_read_mode(const char *root, int ac) {
     /* Restrict the profile source to our own driver, not generic ACPI. */
     g_autofree char *base = g_build_filename(root,
-        "sys/module/opensense/drivers/platform:acer-wmi/acer-wmi/platform-profile", NULL);
+        "sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/platform-profile", NULL);
     g_autoptr(GDir) dir = g_dir_open(base, 0, NULL);
     if (!dir)
         return GPU_DEFAULT;

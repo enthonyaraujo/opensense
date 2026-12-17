@@ -43,7 +43,7 @@ static void test_eco(void) {
         g_test_trap_assert_passed();
         return;
     }
-    g_autofree char *dir = g_dir_make_tmp("opensense-eco-XXXXXX", NULL);
+    g_autofree char *dir = g_dir_make_tmp("pnsense-eco-XXXXXX", NULL);
     g_assert_nonnull(dir);
     g_autofree char *tool = g_build_filename(dir, "pactl", NULL);
     g_autofree char *level = g_build_filename(dir, "level", NULL);

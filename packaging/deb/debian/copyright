@@ -1,16 +1,16 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: opensense
-Source: https://github.com/enthonyaraujo/opensense
+Upstream-Name: pnsense
+Source: https://github.com/enthonyaraujo/pnsense
 
 Files: *
 Copyright: 2026 Enthony Araujo
 License: GPL-3.0-or-later
 
-Files: drivers/opensense/src/opensense.c
+Files: drivers/pnsense/src/pnsense.c
 Copyright: 0x7375646F and Linuwu-Sense contributors
            2007-2009 Carlos Corbacho
            2005-2007 E.M. Smith
-           2026 Enthony Araujo (OpenSense modifications)
+           2026 Enthony Araujo (PNSense modifications)
 License: GPL-3.0-only
 
 License: GPL-3.0-or-later
