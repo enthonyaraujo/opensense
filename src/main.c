@@ -241,7 +241,7 @@ typedef struct {
 
 static void draw_series(cairo_t *cr, const App *a, const int values[HISTORY],
                         const PlotBounds *plot, gboolean temperature) {
-    const GdkRGBA color = temperature ? (GdkRGBA){OS_RGB(ACCENT), 1}
+    const GdkRGBA color = temperature ? (GdkRGBA){OS_RGB(TEMPERATURE), 1}
                                      : (GdkRGBA){OS_RGB(AMBER), 1};
     double step = (plot->right - plot->left) / (HISTORY - 1);
     unsigned oldest = (a->head + HISTORY - a->count) % HISTORY;

@@ -9,15 +9,17 @@
     X(HEADER, header, 0x202020, 0x172D3A) \
     X(CONTROL, control, 0x191919, 0x122330) \
     X(EDGE, edge, 0x303030, 0x2A4554) \
-    X(ACCENT, accent, 0xC8102E, 0x00C8EC) \
+    X(ACCENT, accent, 0xFF6624, 0x00C8EC) \
     X(AMBER, amber, 0xD99A40, 0xD99A40) \
     X(INK, ink, 0xE6E6E6, 0xE6E6E6) \
     X(MUTED, muted, 0x909090, 0xA3B3BB) \
-    X(ACCENT_TEXT, accent_text, 0xEF4556, 0x6EDCEC) \
-    X(ACCENT_FILL, accent_fill, 0x32141A, 0x183744) \
-    X(ACCENT_BASE, accent_base, 0x231115, 0x102633) \
-    X(ACCENT_EDGE, accent_edge, 0x66212D, 0x2B6876) \
-    X(ACCENT_HOVER, accent_hover, 0x40171F, 0x1E4A58) \
+    X(ACCENT_TEXT, accent_text, 0xFF995E, 0x6EDCEC) \
+    X(TEMPERATURE, temperature, 0xFF001E, 0x00C8EC) \
+    X(TEMPERATURE_TEXT, temperature_text, 0xFF5364, 0x6EDCEC) \
+    X(ACCENT_FILL, accent_fill, 0x392216, 0x183744) \
+    X(ACCENT_BASE, accent_base, 0x281910, 0x102633) \
+    X(ACCENT_EDGE, accent_edge, 0x7A3E23, 0x2B6876) \
+    X(ACCENT_HOVER, accent_hover, 0x482A18, 0x1E4A58) \
     X(SHADOW, shadow, 0x000000, 0x000000) \
     X(RECESS, recess, 0x111111, 0x0D1923) \
     X(RAISED, raised, 0x242424, 0x1A3240) \
