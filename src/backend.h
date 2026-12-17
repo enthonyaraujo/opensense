@@ -120,6 +120,7 @@ gboolean sense_polkit_available(void);
 
 /* Backend lifecycle */
 void sense_init(SenseBackend *b, gboolean enable_nvidia);
+gboolean sense_is_predator(void);
 void sense_close(SenseBackend *b);
 void sense_on_resume(SenseBackend *b);
 void sense_read(SenseBackend *b, SenseSample *s);

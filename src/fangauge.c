@@ -52,7 +52,7 @@ static GdkTexture *draw_casing(int scale) {
 
     cairo_pattern_t *rim = cairo_pattern_create_linear(0, -71, 0, 71);
     cairo_pattern_add_color_stop_rgb(rim, 0, OS_RGB(EDGE_LIGHT));
-    cairo_pattern_add_color_stop_rgb(rim, OS_RGB(HEADER), 0.147);
+    cairo_pattern_add_color_stop_rgb(rim, 0.125, OS_RGB(FAN_RIM_MID));
     cairo_pattern_add_color_stop_rgb(rim, 1, OS_RGB(PANEL));
     circle(cr, 71);
     cairo_set_source(cr, rim);
@@ -84,7 +84,7 @@ static GdkTexture *draw_casing(int scale) {
     cairo_set_source(cr, hub);
     cairo_fill_preserve(cr);
     cairo_pattern_destroy(hub);
-    cairo_set_source_rgb(cr, OS_RGB(RED_EDGE));
+    cairo_set_source_rgb(cr, OS_RGB(ACCENT_EDGE));
     cairo_set_line_width(cr, 2.5);
     cairo_stroke(cr);
 
@@ -104,7 +104,7 @@ static GdkTexture *draw_rotor(int scale) {
 
     cairo_pattern_t *metal = cairo_pattern_create_radial(0, 0, 45, 0, 0, 62);
     cairo_pattern_add_color_stop_rgb(metal, 0, OS_RGB(RAISED));
-    cairo_pattern_add_color_stop_rgb(metal, OS_RGB(METAL), 0.355);
+    cairo_pattern_add_color_stop_rgb(metal, 0.286, OS_RGB(FAN_BLADE_MID));
     cairo_pattern_add_color_stop_rgb(metal, 1, OS_RGB(METAL_LIGHT));
 
     for (int blade = 0; blade < 11; blade++) {
@@ -131,7 +131,7 @@ static GdkTexture *draw_rotor(int scale) {
 static GdkTexture *draw_ring(int tenths, int scale) {
     cairo_surface_t *surface;
     cairo_t *cr = texture_context(RING_SIZE, scale, &surface);
-    cairo_set_source_rgb(cr, OS_RGB(RED));
+    cairo_set_source_rgb(cr, OS_RGB(ACCENT));
     cairo_set_line_width(cr, 2.5);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_arc(cr, 0, 0, RING_RADIUS, -G_PI / 2.0,

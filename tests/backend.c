@@ -112,6 +112,29 @@ static void setup_full_nitro_mock(const char *root) {
     write_mock_file(root, "/var/lib/dkms/status.txt", "linuwu-sense/1.0, 7.3.8-300.fc45.x86_64, x86_64: installed\n");
 }
 
+static void test_predator_detection(void) {
+    g_autofree char *root = make_mock_root();
+    sense_set_root(root);
+    g_assert_false(sense_is_predator());
+    write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_family", "Acer Nitro V 15\n");
+    g_assert_false(sense_is_predator());
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Predator PHN16-71\n");
+    g_assert_true(sense_is_predator());
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "PHN16-71\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_family", "PREDATOR HELIOS NEO 16\n");
+    g_assert_true(sense_is_predator());
+    write_mock_file(root, "/sys/class/dmi/id/product_family", "Acer\n");
+    g_assert_false(sense_is_predator());
+    write_mock_file(root, "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/predator_sense/fan_speed", "0,0\n");
+    g_assert_true(sense_is_predator());
+    write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Other vendor\n");
+    g_assert_false(sense_is_predator());
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
 static void test_fan_parse_and_policy(void) {
     int a = -1, b = -1;
     g_assert_true(sense_parse_fans("50,100\n", &a, &b));
@@ -604,6 +627,7 @@ static void test_gpu_transitions(void) {
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
+    g_test_add_func("/sense/hardware/predator_detection", test_predator_detection);
     g_test_add_func("/sense/fans/parse_and_policy", test_fan_parse_and_policy);
     g_test_add_func("/sense/fans/optional_channels", test_optional_fans);
     g_test_add_func("/sense/fans/unconfirmed", test_unconfirmed_fan_mode);
