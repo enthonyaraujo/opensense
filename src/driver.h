@@ -46,6 +46,8 @@ typedef struct {
     gboolean sense_sysfs_present;
     char sense_family[32];
     gboolean hwmon_acer_present;
+    int sys2_rpm;
+    int gpu2_rpm;
     gboolean platform_profile_present;
     gboolean group_exists;
     gboolean user_in_group_config;  /* /etc/group */

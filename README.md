@@ -43,6 +43,8 @@ When installing from source without a distribution package, use **Settings -> Dr
 
 Native packages apply the [OpenSense patch series](packaging/dkms/patches/) to a build copy of the pinned [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) source. DKMS receives that C source.
 
+The packaged driver checks firmware acknowledgements for fan changes. On supported models, **Settings → Driver** also reports SYS2 and GPU2 fan speeds. See [fan controls and telemetry](docs/fan-protocol.md) for the protocol comparison, limitations and build tests.
+
 ## License
 
 - OpenSense: GPL-3.0-or-later ([LICENSE](LICENSE))

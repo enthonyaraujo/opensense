@@ -345,6 +345,42 @@ const char *driver_state_label(DriverState state) {
     }
 }
 
+/* Sample optional V4 channels only when refreshing diagnostics. Older drivers
+ * have no labels, so do not infer an extra fan's identity from its index. */
+static int labeled_fan_rpm(const char *dir, const char *channel, const char *expected) {
+    g_autofree char *label_path = g_strdup_printf("%s/%s_label", dir, channel);
+    g_autofree char *label = read_trimmed(label_path);
+    if (g_strcmp0(label, expected) != 0)
+        return SENSE_UNKNOWN;
+
+    g_autofree char *input_path = g_strdup_printf("%s/%s_input", dir, channel);
+    g_autofree char *input = read_trimmed(input_path);
+    guint64 rpm;
+    if (!input || !g_ascii_string_to_unsigned(input, 10, 0, 15000, &rpm, NULL))
+        return SENSE_UNKNOWN;
+    return (int)rpm;
+}
+
+static void diagnose_extra_fans(DriverDiagnostics *d) {
+    d->sys2_rpm = d->gpu2_rpm = SENSE_UNKNOWN;
+    g_autofree char *base = root_join("/sys/class/hwmon");
+    g_autoptr(GDir) dir = g_dir_open(base, 0, NULL);
+    if (!dir)
+        return;
+
+    const char *entry;
+    while ((entry = g_dir_read_name(dir))) {
+        g_autofree char *path = g_build_filename(base, entry, NULL);
+        g_autofree char *name_path = g_build_filename(path, "name", NULL);
+        g_autofree char *name = read_trimmed(name_path);
+        if (g_strcmp0(name, "acer") != 0)
+            continue;
+        d->sys2_rpm = labeled_fan_rpm(path, "fan3", "SYS2");
+        d->gpu2_rpm = labeled_fan_rpm(path, "fan4", "GPU2");
+        break;
+    }
+}
+
 void driver_diagnose(DriverDiagnostics *d) {
     memset(d, 0, sizeof(*d));
     d->secure_boot = -1;
@@ -426,7 +462,9 @@ void driver_diagnose(DriverDiagnostics *d) {
     g_strlcpy(d->sense_family, tmp_s.sense_family, sizeof(d->sense_family));
     d->platform_profile_present = tmp_s.profile_available;
     d->sysfs_writable = tmp_s.fan_writable;
-    d->hwmon_acer_present = (tmp_s.rpm[0] >= 0 || tmp_s.rpm[1] >= 0);
+    diagnose_extra_fans(d);
+    d->hwmon_acer_present = (tmp_s.rpm[0] >= 0 || tmp_s.rpm[1] >= 0 ||
+                             d->sys2_rpm >= 0 || d->gpu2_rpm >= 0);
 
     /* 6. Helper & Source paths */
     g_autofree char *helper = driver_find_helper_path();

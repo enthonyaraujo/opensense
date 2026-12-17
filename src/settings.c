@@ -650,16 +650,22 @@ static void update_driver_ui(SettingsDrawer *sd) {
         g_strlcpy(bat_line, "Battery unavailable", sizeof(bat_line));
     }
 
+    char sys2[32] = "", gpu2[32] = "";
+    if (d->sys2_rpm >= 0)
+        g_snprintf(sys2, sizeof(sys2), "\nSYS2 fan: %d RPM", d->sys2_rpm);
+    if (d->gpu2_rpm >= 0)
+        g_snprintf(gpu2, sizeof(gpu2), "\nGPU2 fan: %d RPM", d->gpu2_rpm);
+
     g_autofree char *hw_txt = g_strdup_printf(
         "%s (%s), BIOS %s\n"
         "iGPU: %s (%s)\n"
         "dGPU: %s (%s, clock %s, NVML %s)\n"
-        "%s",
+        "%s%s%s",
         s->cpu_name[0] ? s->cpu_name : "Unknown CPU", cpu_f, d->bios_version,
         s->has_igpu ? s->igpu_name : "Not detected", igpu_f,
         s->has_dgpu ? s->dgpu_name : "Not detected", dgpu_pm, dgpu_f,
         sd->nvidia_enabled ? "wake-safe" : "disabled",
-        bat_line);
+        bat_line, sys2, gpu2);
     gtk_label_set_text(GTK_LABEL(sd->drv_hw_lbl), hw_txt);
 
     gtk_label_set_text(GTK_LABEL(sd->drv_guidance_lbl), d->guidance);
