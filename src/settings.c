@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "driver.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -33,9 +34,12 @@ struct SettingsDrawer {
     GtkWidget *rgb_g;
     GtkWidget *rgb_b;
     GtkWidget *rgb_apply_fx;
-    GtkWidget *rgb_zone_entry[4];
-    GtkWidget *rgb_zone_bright;
-    GtkWidget *rgb_apply_zones;
+    GtkWidget *keyboard, *wheel, *effects, *zone_buttons[5];
+    GdkRGBA colors[5];
+    int zone;
+    double brightness[2];
+    gboolean sync_color;
+
 
     /* Driver tab */
     GtkWidget *drv_state_lbl;
@@ -510,7 +514,7 @@ static void rgb_done(GObject *source, GAsyncResult *res, gpointer data) {
     gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
     if (!sd->destroyed) {
         gtk_widget_set_sensitive(sd->rgb_apply_fx, TRUE);
-        gtk_widget_set_sensitive(sd->rgb_apply_zones, TRUE);
+
         emit_toast(sd, ok ? "Keyboard RGB updated" : (err ? err->message : "RGB update failed."));
     }
     g_clear_error(&err);
@@ -518,20 +522,174 @@ static void rgb_done(GObject *source, GAsyncResult *res, gpointer data) {
     g_free(job);
 }
 
+static void draw_keyboard(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) {
+    (void)area;
+    SettingsDrawer *sd = data;
+    /* Widths in quarter-key units, including the numeric keypad. */
+    static const int rows[6][20] = {
+        {4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4},
+        {4,4,4,4,4,4,4,4,4,4,4,4,4,8,4,4,4,4},
+        {6,4,4,4,4,4,4,4,4,4,4,4,4,6,4,4,4,4},
+        {7,4,4,4,4,4,4,4,4,4,4,4,9,4,4,4,4},
+        {9,4,4,4,4,4,4,4,4,4,4,7,4,4,4,4,4},
+        {5,4,5,22,4,4,4,4,4,4,8,4,4}
+    };
+    double unit = (w - 8) / 76.0, pitch = (h - 6) / 6.0;
+    double brightness = gtk_range_get_value(GTK_RANGE(sd->rgb_bright)) / 100;
+    for (int row = 0; row < 6; row++) {
+        int x = 0;
+        for (int i = 0; rows[row][i]; i++) {
+            int width = rows[row][i];
+            int zone = MIN(4, 1 + (x + width / 2) / 19);
+            const GdkRGBA *c = &sd->colors[sd->zone ? zone : 0];
+            double left = 6 + x * unit, top = 5 + row * pitch;
+            double right = left + width * unit - 4, bottom = top + pitch - 4;
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, right-2, top+2, 2, -G_PI_2, 0);
+            cairo_arc(cr, right-2, bottom-2, 2, 0, G_PI_2);
+            cairo_arc(cr, left+2, bottom-2, 2, G_PI_2, G_PI);
+            cairo_arc(cr, left+2, top+2, 2, G_PI, 1.5*G_PI);
+            cairo_close_path(cr);
+            cairo_set_source_rgba(cr, c->red, c->green, c->blue,
+                                  brightness * (sd->zone == zone ? .52 : .18));
+            cairo_fill_preserve(cr);
+            cairo_set_source_rgb(cr, .18 + brightness*(c->red-.18),
+                                 .18 + brightness*(c->green-.18), .18 + brightness*(c->blue-.18));
+            cairo_set_line_width(cr, sd->zone == zone ? 2 : 1.25);
+            cairo_stroke(cr);
+            x += width;
+        }
+    }
+}
+
+static void draw_wheel(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) {
+    (void)area;
+    SettingsDrawer *sd = data;
+    double radius = MIN(w,h)/2.0 - 6;
+    cairo_translate(cr, w/2.0, h/2.0);
+    for (int i = 0; i < 360; i++) {
+        float r,g,b;
+        gtk_hsv_to_rgb(i/360.f, 1, 1, &r,&g,&b);
+        cairo_move_to(cr, 0, 0);
+        cairo_arc(cr, 0, 0, radius, i*G_PI/180, (i+2)*G_PI/180);
+        cairo_set_source_rgb(cr,r,g,b);
+        cairo_fill(cr);
+    }
+    cairo_pattern_t *white = cairo_pattern_create_radial(0,0,0,0,0,radius);
+    cairo_pattern_add_color_stop_rgba(white,0,1,1,1,1);
+    cairo_pattern_add_color_stop_rgba(white,1,1,1,1,0);
+    cairo_set_source(cr,white);
+    cairo_paint(cr);
+    cairo_pattern_destroy(white);
+    GdkRGBA c = sd->colors[sd->zone];
+    float hue,sat,value;
+    gtk_rgb_to_hsv(c.red,c.green,c.blue,&hue,&sat,&value);
+    cairo_arc(cr,cos(hue*2*G_PI)*sat*radius,sin(hue*2*G_PI)*sat*radius,4,0,2*G_PI);
+    cairo_set_source_rgb(cr,0,0,0);
+    cairo_set_line_width(cr,4);
+    cairo_stroke_preserve(cr);
+    cairo_set_source_rgb(cr,1,1,1);
+    cairo_set_line_width(cr,2);
+    cairo_stroke(cr);
+}
+
+static void refresh_color(SettingsDrawer *sd) {
+    GdkRGBA c = sd->colors[sd->zone];
+    sd->sync_color = TRUE;
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_r), round(c.red*255));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_g), round(c.green*255));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_b), round(c.blue*255));
+    sd->sync_color = FALSE;
+    gtk_widget_queue_draw(sd->keyboard);
+    gtk_widget_queue_draw(sd->wheel);
+}
+
+static void edit_color(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    SettingsDrawer *sd = data;
+    if (sd->sync_color) return;
+    sd->colors[sd->zone] = (GdkRGBA){
+        gtk_spin_button_get_value(GTK_SPIN_BUTTON(sd->rgb_r))/255,
+        gtk_spin_button_get_value(GTK_SPIN_BUTTON(sd->rgb_g))/255,
+        gtk_spin_button_get_value(GTK_SPIN_BUTTON(sd->rgb_b))/255, 1};
+    gtk_widget_queue_draw(sd->keyboard);
+    gtk_widget_queue_draw(sd->wheel);
+}
+
+static void pick_color(GtkGestureDrag *drag, double x, double y, gpointer data) {
+    SettingsDrawer *sd = data;
+    int w = gtk_widget_get_width(sd->wheel), h = gtk_widget_get_height(sd->wheel);
+    double sx,sy;
+    gtk_gesture_drag_get_start_point(drag,&sx,&sy);
+    x += sx - w/2.0;
+    y += sy - h/2.0;
+    GdkRGBA *c = &sd->colors[sd->zone];
+    double hue = atan2(y,x)/(2*G_PI);
+    gtk_hsv_to_rgb(hue < 0 ? hue+1 : hue, MIN(1.,hypot(x,y)/(MIN(w,h)/2.0-6)),
+                   1,&c->red,&c->green,&c->blue);
+    refresh_color(sd);
+}
+
+static void start_color(GtkGestureDrag *drag, double x, double y, gpointer data) {
+    (void)x;
+    (void)y;
+    pick_color(drag,0,0,data);
+}
+
+static void update_effect_controls(GObject *mode, GParamSpec *pspec, gpointer data) {
+    (void)pspec;
+    SettingsDrawer *sd = data;
+    guint effect = gtk_drop_down_get_selected(GTK_DROP_DOWN(mode));
+    gtk_widget_set_visible(sd->rgb_dir, effect == 3 || effect == 4);
+    gtk_widget_set_visible(gtk_widget_get_parent(sd->rgb_speed), effect != 0);
+}
+
+static void select_zone(GtkToggleButton *button, gpointer data) {
+    SettingsDrawer *sd = data;
+    if (!gtk_toggle_button_get_active(button)) return;
+    sd->brightness[sd->zone != 0] = gtk_range_get_value(GTK_RANGE(sd->rgb_bright));
+    for (int i=0; i<=4; i++)
+        if (GTK_WIDGET(button) == sd->zone_buttons[i]) sd->zone = i;
+    gtk_range_set_value(GTK_RANGE(sd->rgb_bright), sd->brightness[sd->zone != 0]);
+    gtk_widget_set_visible(sd->effects, sd->zone == 0);
+    gtk_button_set_label(GTK_BUTTON(sd->rgb_apply_fx), sd->zone ? "Apply zones" : "Apply effect");
+    refresh_color(sd);
+}
+
+static void keyboard_pressed(GtkGestureClick *click, int count, double x, double y, gpointer data) {
+    (void)click;
+    (void)count;
+    (void)y;
+    SettingsDrawer *sd = data;
+    if (gtk_widget_get_visible(sd->zone_buttons[1])) {
+        int zone = CLAMP(1 + (int)(4*x/gtk_widget_get_width(sd->keyboard)),1,4);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sd->zone_buttons[zone]),TRUE);
+    }
+}
+
 static void on_rgb_fx_apply(GtkButton *btn, gpointer data) {
     (void)btn;
     SettingsDrawer *sd = data;
     RgbJob *job = g_new0(RgbJob, 1);
     job->sd = sd_ref(sd);
-    job->per_zone = FALSE;
-    job->fx.mode = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(sd->rgb_mode));
-    job->fx.speed = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_speed));
-    job->fx.brightness = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_bright));
-    job->fx.direction = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(sd->rgb_dir)) + 1;
-    job->fx.red = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_r));
-    job->fx.green = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_g));
-    job->fx.blue = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_b));
-
+    job->per_zone = sd->zone != 0;
+    int brightness = (int)gtk_range_get_value(GTK_RANGE(sd->rgb_bright));
+    if (job->per_zone) {
+        for (int i = 0; i < 4; i++) {
+            GdkRGBA c = sd->colors[i + 1];
+            g_snprintf(job->zones.zone[i], sizeof(job->zones.zone[i]), "%02x%02x%02x",
+                       (unsigned)round(c.red*255), (unsigned)round(c.green*255), (unsigned)round(c.blue*255));
+        }
+        job->zones.brightness = brightness;
+    } else {
+        job->fx.mode = gtk_drop_down_get_selected(GTK_DROP_DOWN(sd->rgb_mode));
+        job->fx.speed = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_speed));
+        job->fx.brightness = brightness;
+        job->fx.direction = gtk_drop_down_get_selected(GTK_DROP_DOWN(sd->rgb_dir)) + 1;
+        job->fx.red = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_r));
+        job->fx.green = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_g));
+        job->fx.blue = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_b));
+    }
     gtk_widget_set_sensitive(sd->rgb_apply_fx, FALSE);
     GTask *task = g_task_new(NULL, NULL, rgb_done, job);
     g_task_set_task_data(task, job, NULL);
@@ -539,29 +697,13 @@ static void on_rgb_fx_apply(GtkButton *btn, gpointer data) {
     g_object_unref(task);
 }
 
-static void on_rgb_zones_apply(GtkButton *btn, gpointer data) {
-    (void)btn;
-    SettingsDrawer *sd = data;
-    RgbJob *job = g_new0(RgbJob, 1);
-    job->sd = sd_ref(sd);
-    job->per_zone = TRUE;
-    for (int i = 0; i < 4; i++) {
-        const char *txt = gtk_editable_get_text(GTK_EDITABLE(sd->rgb_zone_entry[i]));
-        if (txt && txt[0] == '#')
-            txt++;
-        g_strlcpy(job->zones.zone[i], txt ? txt : "", sizeof(job->zones.zone[i]));
-    }
-    job->zones.brightness = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sd->rgb_zone_bright));
-
-    gtk_widget_set_sensitive(sd->rgb_apply_zones, FALSE);
-    GTask *task = g_task_new(NULL, NULL, rgb_done, job);
-    g_task_set_task_data(task, job, NULL);
-    g_task_run_in_thread(task, rgb_thread);
-    g_object_unref(task);
-}
-
 static void sync_rgb_visibility(SettingsDrawer *sd) {
-    gboolean available = sd->sample.rgb_available && !sd->sample.rgb_enek5130_hid;
+    gboolean supported = sd->sample.rgb_available && !sd->sample.rgb_enek5130_hid;
+    SenseFourZoneRgb fx = {0};
+    SensePerZoneRgb zones = {0};
+    gboolean has_fx = supported && sense_get_four_zone_rgb(&fx);
+    gboolean has_zones = supported && sense_get_per_zone_rgb(&zones);
+    gboolean available = has_fx || has_zones;
     gtk_widget_set_visible(sd->rgb_controls_box, available);
     gtk_widget_set_visible(sd->rgb_empty_box, !available);
 
@@ -570,6 +712,9 @@ static void sync_rgb_visibility(SettingsDrawer *sd) {
             gtk_label_set_text(GTK_LABEL(sd->rgb_empty_title), "ENEK5130 HID keyboard detected");
             gtk_label_set_text(GTK_LABEL(sd->rgb_empty_desc),
                                "On this model, keyboard lighting uses the i2c-HID controller instead of WMI. Use kbrgb via hidraw.");
+        } else if (supported) {
+            gtk_label_set_text(GTK_LABEL(sd->rgb_empty_title), "Keyboard lighting unavailable");
+            gtk_label_set_text(GTK_LABEL(sd->rgb_empty_desc), "Could not read the keyboard lighting settings.");
         } else {
             gtk_label_set_text(GTK_LABEL(sd->rgb_empty_title), "This keyboard has no RGB zones");
             gtk_label_set_text(GTK_LABEL(sd->rgb_empty_desc),
@@ -579,23 +724,26 @@ static void sync_rgb_visibility(SettingsDrawer *sd) {
     }
 
     gboolean writable = sd->sample.rgb_writable || sense_polkit_available();
-    SenseFourZoneRgb cur_fx = {.mode = 0, .speed = 2, .brightness = 100, .direction = 1, .red = 226, .green = 58, .blue = 66};
-    if (sense_get_four_zone_rgb(&cur_fx)) {
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_mode), (guint)CLAMP(cur_fx.mode, 0, 7));
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_dir), (guint)CLAMP(cur_fx.direction - 1, 0, 1));
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_speed), cur_fx.speed);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_bright), cur_fx.brightness);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_r), cur_fx.red);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_g), cur_fx.green);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_b), cur_fx.blue);
+    gtk_widget_set_visible(sd->zone_buttons[0], has_fx);
+    if (has_fx) {
+        sd->colors[0] = (GdkRGBA){fx.red/255.f, fx.green/255.f, fx.blue/255.f, 1};
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_mode), fx.mode);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(sd->rgb_dir), fx.direction == 2);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_speed), fx.speed);
     }
-
-    SensePerZoneRgb cur_pz = {.zone = {"e23a42", "e23a42", "e23a42", "e23a42"}, .brightness = 100};
-    if (sense_get_per_zone_rgb(&cur_pz)) {
-        for (int i = 0; i < 4; i++)
-            gtk_editable_set_text(GTK_EDITABLE(sd->rgb_zone_entry[i]), cur_pz.zone[i]);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd->rgb_zone_bright), cur_pz.brightness);
+    for (int i=1; i<=4; i++) {
+        gtk_widget_set_visible(sd->zone_buttons[i],has_zones);
+        if (has_zones) {
+            char hex[8];
+            g_snprintf(hex,sizeof(hex),"#%s",zones.zone[i-1]);
+            gdk_rgba_parse(&sd->colors[i],hex);
+        }
     }
+    sd->brightness[0] = fx.brightness;
+    sd->brightness[1] = zones.brightness;
+    gtk_range_set_value(GTK_RANGE(sd->rgb_bright), sd->brightness[sd->zone != 0]);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sd->zone_buttons[has_fx ? 0 : 1]),TRUE);
+    refresh_color(sd);
     gtk_widget_set_sensitive(sd->rgb_controls_box, writable);
 }
 
@@ -903,9 +1051,66 @@ static GtkWidget *build_rgb_tab(SettingsDrawer *sd) {
     s_add(sd->rgb_box, sd->rgb_empty_box);
 
     /* Full 4-zone controls (shown only when hardware exposes four_zoned_kb) */
-    sd->rgb_controls_box = s_box(GTK_ORIENTATION_VERTICAL, 10);
-    s_add(sd->rgb_controls_box, s_label("Lighting effect", "section"));
-
+    GtkWidget *box = s_box(GTK_ORIENTATION_VERTICAL, 8);
+    sd->rgb_controls_box = box;
+    GtkWidget *brightness = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
+    s_add(brightness, s_label("Brightness", "subtle"));
+    sd->rgb_bright = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL,0,100,1);
+    gtk_widget_add_css_class(sd->rgb_bright,"os-scale");
+    gtk_widget_set_hexpand(sd->rgb_bright,TRUE);
+    gtk_scale_set_draw_value(GTK_SCALE(sd->rgb_bright),TRUE);
+    gtk_scale_set_value_pos(GTK_SCALE(sd->rgb_bright),GTK_POS_RIGHT);
+    s_add(brightness,sd->rgb_bright);
+    s_add(box,brightness);
+    sd->keyboard = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sd->keyboard),116);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(sd->keyboard),draw_keyboard,sd,NULL);
+    g_signal_connect_swapped(sd->rgb_bright,"value-changed",G_CALLBACK(gtk_widget_queue_draw),sd->keyboard);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click,"pressed",G_CALLBACK(keyboard_pressed),sd);
+    gtk_widget_add_controller(sd->keyboard,GTK_EVENT_CONTROLLER(click));
+    s_add(box,sd->keyboard);
+    GtkWidget *zones = s_box(GTK_ORIENTATION_HORIZONTAL,4);
+    gtk_box_set_homogeneous(GTK_BOX(zones),TRUE);
+    const char *labels[] = {"All","Zone 1","Zone 2","Zone 3","Zone 4"};
+    for (int i=0; i<=4; i++) {
+        GtkWidget *button = gtk_toggle_button_new_with_label(labels[i]);
+        sd->zone_buttons[i] = button;
+        if (i) gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(button),GTK_TOGGLE_BUTTON(sd->zone_buttons[0]));
+        gtk_widget_add_css_class(button,"os-segment");
+        g_signal_connect(button,"toggled",G_CALLBACK(select_zone),sd);
+        s_add(zones,button);
+    }
+    s_add(box,zones);
+    GtkWidget *colors = s_box(GTK_ORIENTATION_HORIZONTAL,16);
+    sd->wheel = gtk_drawing_area_new();
+    gtk_widget_set_size_request(sd->wheel,134,134);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(sd->wheel),draw_wheel,sd,NULL);
+    GtkGesture *drag = gtk_gesture_drag_new();
+    g_signal_connect(drag,"drag-begin",G_CALLBACK(start_color),sd);
+    g_signal_connect(drag,"drag-update",G_CALLBACK(pick_color),sd);
+    gtk_widget_add_controller(sd->wheel,GTK_EVENT_CONTROLLER(drag));
+    s_add(colors,sd->wheel);
+    GtkWidget *channels = s_box(GTK_ORIENTATION_VERTICAL,6);
+    gtk_widget_set_hexpand(channels,TRUE);
+    gtk_widget_set_valign(channels,GTK_ALIGN_CENTER);
+    GtkWidget **fields[] = {&sd->rgb_r,&sd->rgb_g,&sd->rgb_b};
+    const char *names[] = {"Red","Green","Blue"};
+    for (int i=0;i<3;i++) {
+        GtkWidget *row = s_box(GTK_ORIENTATION_HORIZONTAL,6);
+        GtkWidget *label = s_label(names[i],"subtle");
+        gtk_widget_set_hexpand(label,TRUE);
+        s_add(row,label);
+        *fields[i] = gtk_spin_button_new_with_range(0,255,1);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(*fields[i]),GTK_ACCESSIBLE_PROPERTY_LABEL,names[i],-1);
+        g_signal_connect(*fields[i],"value-changed",G_CALLBACK(edit_color),sd);
+        s_add(row,*fields[i]);
+        s_add(channels,row);
+    }
+    s_add(colors,channels);
+    s_add(box,colors);
+    sd->effects = s_box(GTK_ORIENTATION_VERTICAL,6);
+    s_add(sd->effects,s_label("Lighting effect","section"));
     const char *modes[] = {"Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom", "Meteor", "Twinkling", NULL};
     const char *dirs[] = {"Right to left", "Left to right", NULL};
 
@@ -916,61 +1121,20 @@ static GtkWidget *build_rgb_tab(SettingsDrawer *sd) {
     gtk_widget_set_hexpand(sd->rgb_dir, TRUE);
     s_add(r1, sd->rgb_mode);
     s_add(r1, sd->rgb_dir);
-    s_add(sd->rgb_controls_box, r1);
-
-    GtkWidget *values = gtk_grid_new();
-    gtk_grid_set_column_spacing(GTK_GRID(values), 10);
-    gtk_grid_set_row_spacing(GTK_GRID(values), 5);
-
-    sd->rgb_speed = gtk_spin_button_new_with_range(0, 9, 1);
-    sd->rgb_bright = gtk_spin_button_new_with_range(0, 100, 5);
-    sd->rgb_r = gtk_spin_button_new_with_range(0, 255, 1);
-    sd->rgb_g = gtk_spin_button_new_with_range(0, 255, 1);
-    sd->rgb_b = gtk_spin_button_new_with_range(0, 255, 1);
-    const char *labels[] = {"Speed", "Brightness", "Red", "Green", "Blue"};
-    GtkWidget *fields[] = {sd->rgb_speed, sd->rgb_bright, sd->rgb_r, sd->rgb_g, sd->rgb_b};
-    for (int i = 0; i < 5; i++) {
-        GtkWidget *label = s_label(labels[i], "subtle");
-        gtk_widget_set_hexpand(label, TRUE);
-        gtk_accessible_update_property(GTK_ACCESSIBLE(fields[i]), GTK_ACCESSIBLE_PROPERTY_LABEL,
-                                       labels[i], -1);
-        gtk_grid_attach(GTK_GRID(values), label, 0, i, 1, 1);
-        gtk_grid_attach(GTK_GRID(values), fields[i], 1, i, 1, 1);
-    }
-    s_add(sd->rgb_controls_box, values);
-
+    s_add(sd->effects, r1);
+    GtkWidget *speed = s_box(GTK_ORIENTATION_HORIZONTAL,8);
+    s_add(speed,s_label("Speed","subtle"));
+    sd->rgb_speed = gtk_spin_button_new_with_range(0,9,1);
+    gtk_widget_set_hexpand(sd->rgb_speed,TRUE);
+    gtk_widget_set_halign(sd->rgb_speed,GTK_ALIGN_END);
+    s_add(speed,sd->rgb_speed);
+    s_add(sd->effects,speed);
+    g_signal_connect(sd->rgb_mode, "notify::selected", G_CALLBACK(update_effect_controls), sd);
+    update_effect_controls(G_OBJECT(sd->rgb_mode), NULL, sd);
+    s_add(box,sd->effects);
     sd->rgb_apply_fx = s_button("Apply effect", "action");
     g_signal_connect(sd->rgb_apply_fx, "clicked", G_CALLBACK(on_rgb_fx_apply), sd);
-    s_add(sd->rgb_controls_box, sd->rgb_apply_fx);
-
-    s_add(sd->rgb_controls_box, s_label("Per-zone colors (hex)", "section"));
-    GtkWidget *zones = gtk_grid_new();
-    gtk_grid_set_column_homogeneous(GTK_GRID(zones), TRUE);
-    gtk_grid_set_column_spacing(GTK_GRID(zones), 6);
-    gtk_grid_set_row_spacing(GTK_GRID(zones), 5);
-    for (int i = 0; i < 4; i++) {
-        sd->rgb_zone_entry[i] = gtk_entry_new();
-        gtk_entry_set_max_length(GTK_ENTRY(sd->rgb_zone_entry[i]), 7);
-        gtk_editable_set_width_chars(GTK_EDITABLE(sd->rgb_zone_entry[i]), 7);
-        gtk_widget_set_hexpand(sd->rgb_zone_entry[i], TRUE);
-        g_autofree char *label = g_strdup_printf("Zone %d", i + 1);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(sd->rgb_zone_entry[i]), label);
-        gtk_accessible_update_property(GTK_ACCESSIBLE(sd->rgb_zone_entry[i]), GTK_ACCESSIBLE_PROPERTY_LABEL,
-                                       label, -1);
-        gtk_grid_attach(GTK_GRID(zones), sd->rgb_zone_entry[i], i % 2, i / 2, 1, 1);
-    }
-    s_add(sd->rgb_controls_box, zones);
-
-    GtkWidget *zb_row = s_box(GTK_ORIENTATION_HORIZONTAL, 8);
-    s_add(zb_row, s_label("Zone brightness", "subtle"));
-    sd->rgb_zone_bright = gtk_spin_button_new_with_range(0, 100, 5);
-    s_add(zb_row, sd->rgb_zone_bright);
-    sd->rgb_apply_zones = s_button("Apply zones", "action");
-    gtk_widget_set_hexpand(sd->rgb_apply_zones, TRUE);
-    g_signal_connect(sd->rgb_apply_zones, "clicked", G_CALLBACK(on_rgb_zones_apply), sd);
-    s_add(zb_row, sd->rgb_apply_zones);
-    s_add(sd->rgb_controls_box, zb_row);
-
+    s_add(box,sd->rgb_apply_fx);
     s_add(sd->rgb_box, sd->rgb_controls_box);
     return sd->rgb_box;
 }
@@ -1160,9 +1324,11 @@ void settings_drawer_open(SettingsDrawer *sd, const SenseSample *current_sample)
 void settings_drawer_update_sample(SettingsDrawer *sd, const SenseSample *current_sample) {
     if (!sd || sd->destroyed || !current_sample)
         return;
+    gboolean rgb_changed = sd->sample.rgb_available != current_sample->rgb_available ||
+                           sd->sample.rgb_enek5130_hid != current_sample->rgb_enek5130_hid;
     gboolean driver_changed = (sd->sample.driver != current_sample->driver);
     sd->sample = *current_sample;
-    if (sd->open && (!sd->hw_built || driver_changed)) {
+    if (sd->open && (!sd->hw_built || driver_changed || rgb_changed)) {
         rebuild_hardware_tab(sd);
         sync_rgb_visibility(sd);
     }
