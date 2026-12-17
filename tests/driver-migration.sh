@@ -136,19 +136,23 @@ grep -qxF "$expected_legacy" "$tmpfiles"
 rmdir "$root/var/lib/dkms/linuwu-sense/"{1.0,}
 touch "$root/manual-legacy"
 pnsense-driver-package sync
+pnsense-driver-package activate
 grep -qxF "$expected_legacy" "$tmpfiles"
+grep -qx 'linuwu_sense:x:949:alice,bob' "$root/group"
 unlink "$root/manual-legacy"
-mkdir "$root/sys/module/linuwu_sense"
+mv "$root/sys/module/pnsense" "$root/sys/module/linuwu_sense"
 pnsense-driver-package sync
+pnsense-driver-package activate
 grep -qxF "$expected_legacy" "$tmpfiles"
-rmdir "$root/sys/module/linuwu_sense"
+mv "$root/sys/module/linuwu_sense" "$root/sys/module/pnsense"
 touch "$root/groupmod-fail"
 pnsense-driver-package sync
 pnsense-driver-package activate
 grep -qxF "$expected_legacy" "$tmpfiles"
 grep -qx linuwu_sense "$root/last-group"
 unlink "$root/groupmod-fail"
-pnsense-driver-package sync
+# The next boot must finish migration without another package transaction.
+pnsense-driver-package activate
 grep -qx 'pnsense:x:949:alice,bob' "$root/group"
 grep -qxF "$expected_current" "$tmpfiles"
 grep -qxF "$expected_current" "$udev"

@@ -27,7 +27,7 @@ Install the PNSense package directly. PNSense 0.1.0 starts a new version series 
 
 If `opensense` or `linuwu_sense` is already loaded, the app can continue using it until reboot. **Settings → Driver** identifies the active driver. After reboot, check `lsmod | grep '^pnsense '` and `dkms status pnsense-driver`. If the build failed, install matching kernel headers and use **Repair / Rebuild**.
 
-The installer preserves the GID and membership when renaming a recognized hardware group. It keeps the previous group if the new name is taken. Only managed permission rules and package-owned DKMS registrations are migrated. Independent Linuwu-Sense installations are left intact. Review any custom startup rules that explicitly load an old module.
+The installer preserves the GID and membership when renaming a recognized hardware group. If Linuwu-Sense is still in use during installation, the PNSense Driver service retries the rename at boot after switching modules. It keeps the previous group if the new name is taken. Only managed permission rules and package-owned DKMS registrations are migrated. Independent Linuwu-Sense installations are left intact. Review any custom startup rules that explicitly load an old module.
 
 ## Build from Source
 
