@@ -10,9 +10,12 @@
 #include "backend.h"
 #include "chamfer.h"
 #include "driver.h"
+#include "eco.h"
 #include "fangauge.h"
+#include "gpu-profile.h"
 #include "settings.h"
 #include "style.h"
+#include "whisper.h"
 
 #define HISTORY 120
 #define WINDOW_WIDTH 1100
@@ -1613,7 +1616,27 @@ typedef struct {
     GMainLoop *loop;
     int last_ac;
     guint debounce_id;
+    GDBusConnection *bus;
+    const char *board;
+    EcoSession eco;
 } PowerDaemon;
+
+static gboolean sync_session_profile(gpointer data) {
+    PowerDaemon *pd = data;
+    int ac = sense_read_ac_online();
+    GpuMode mode = gpu_read_mode("/", ac);
+    gboolean quiet = mode == GPU_QUIET || mode == GPU_ECO;
+    if (quiet) {
+        /* Only apply session changes for a plan selected in OpenSense. */
+        char mains[64], battery[64];
+        sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
+        quiet = (ac == 0 || ac == 1) &&
+                !strcmp(ac ? mains : battery, mode == GPU_ECO ? "low-power" : "quiet");
+    }
+    whisper_sync(quiet, gpu_is_awake(pd->board));
+    eco_sync(&pd->eco, pd->bus, quiet && ac == 0 && mode == GPU_ECO);
+    return G_SOURCE_CONTINUE;
+}
 
 static void daemon_apply_for_current_power(PowerDaemon *pd, gboolean force_check) {
     int ac = sense_read_ac_online();
@@ -1692,10 +1715,19 @@ static int run_power_daemon(void) {
         return 1;
     }
 
-    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .last_ac = -1, .debounce_id = 0};
+    g_autofree char *board = gpu_find_board("/");
+    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .last_ac = -1,
+                      .bus = bus, .board = board};
 
     /* Initial sync at login/service start only if user previously saved a plan */
     daemon_apply_for_current_power(&pd, TRUE);
+    guint session_timer = 0;
+    if (board) {
+        if (!whisper_available())
+            g_message("WhisperMode unavailable: NVIDIA JPAC controls are missing.");
+        sync_session_profile(&pd);
+        session_timer = g_timeout_add_seconds(2, sync_session_profile, &pd);
+    }
 
     guint sub_upower = g_dbus_connection_signal_subscribe(
         bus, "org.freedesktop.UPower", "org.freedesktop.DBus.Properties",
@@ -1712,6 +1744,11 @@ static int run_power_daemon(void) {
 
     g_main_loop_run(pd.loop);
 
+    if (session_timer) {
+        g_source_remove(session_timer);
+        whisper_sync(FALSE, TRUE);
+        eco_sync(&pd.eco, bus, FALSE);
+    }
     g_source_remove(sig_term);
     g_source_remove(sig_int);
     if (pd.debounce_id)

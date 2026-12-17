@@ -47,7 +47,7 @@ executable(
 
 executable(
   'opensense',
-  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c'],
+  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c', 'src/whisper.c', 'src/eco.c'],
   c_args: c_args,
   link_with: backend,
   dependencies: [gtk, gio, math, dl],
@@ -78,6 +78,7 @@ t = executable(
   dependencies: [glib, gio, dl],
 )
 test('backend', t)
+subdir('tests')
 
 install_data(
   'scripts/opensense-helper',

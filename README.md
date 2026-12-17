@@ -8,7 +8,7 @@ Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops 
 
 - **Fan control**: Auto, Max, and Custom modes with real CPU and GPU RPM telemetry.
 - **Monitoring**: CPU and GPU temperature, load, frequency, and history charts (with wake-safe NVIDIA NVML).
-- **Power plan**: Separate AC and Battery profiles with persistence and automatic switching on power change.
+- **Power plan**: Separate AC and Battery profiles with persistence and automatic switching on power change. [NVIDIA and Eco adjustments](docs/gpu-profiles.md) are available on verified hardware.
 - **Hardware settings**: 80% battery limiter, battery calibration, USB charging cutoff, keyboard backlight/RGB, LCD override, and NitroSense key shortcut.
 
 ## Installation
