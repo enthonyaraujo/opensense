@@ -94,7 +94,7 @@ To build the Arch package from the current commit, run these commands from the r
 ```bash
 out=$(mktemp -d)
 cp packaging/arch/* "$out/"
-git archive --prefix=pnsense-0.1.0/ -o "$out/pnsense-0.1.0.tar.gz" HEAD
+git archive --prefix=pnsense-0.2.0/ -o "$out/pnsense-0.2.0.tar.gz" HEAD
 (cd "$out" && makepkg)
 ```
 
