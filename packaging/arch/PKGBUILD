@@ -1,7 +1,7 @@
 # Maintainer: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
 pkgname=opensense
-pkgver=0.2.0
-pkgrel=3
+pkgver=0.3.0
+pkgrel=1
 pkgdesc="Native GTK4 hardware monitor and control frontend for Acer laptops (OpenSense Driver)"
 arch=('x86_64')
 url="https://github.com/enthonyaraujo/opensense"

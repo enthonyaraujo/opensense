@@ -1,6 +1,6 @@
 Name:           opensense
-Version:        0.2.0
-Release:        3%{?dist}
+Version:        0.3.0
+Release:        1%{?dist}
 Summary:        Native GTK4 hardware monitor and control frontend for Acer laptops
 
 License:        GPL-3.0-or-later AND GPL-3.0-only
@@ -50,7 +50,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/io.github.enthon
 
 %preun
 if [ "$1" -eq 0 ]; then
-    %{_libexecdir}/opensense-driver-package remove %{version} || :
+    %{_libexecdir}/opensense-driver-package remove current || :
 fi
 
 %files
@@ -61,7 +61,7 @@ fi
 %{_libexecdir}/opensense-nitro-shortcut
 %{_sysconfdir}/xdg/autostart/opensense-nitro-shortcut.desktop
 %{_libexecdir}/opensense-driver-package
-%{_prefix}/src/opensense-driver-%{version}
+%{_prefix}/src/opensense-driver-*
 %{_prefix}/lib/modprobe.d/opensense-driver.conf
 %{_prefix}/lib/systemd/system/opensense-driver.service
 %{_prefix}/lib/systemd/system/multi-user.target.wants/opensense-driver.service
@@ -72,6 +72,9 @@ fi
 %{_prefix}/lib/systemd/user/opensense-power.service
 
 %changelog
+* Thu Dec 17 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.3.0-1
+- Ship the integrated OpenSense Driver source and finish the permissions group migration.
+
 * Thu Dec 17 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-3
 - Migrate packaged installations to OpenSense Driver.
 

@@ -52,11 +52,13 @@ To build the Arch package from the current commit, run these commands from the r
 ```bash
 out=$(mktemp -d)
 cp packaging/arch/* "$out/"
-git archive --prefix=opensense-0.2.0/ -o "$out/opensense-0.2.0.tar.gz" HEAD
+git archive --prefix=opensense-0.3.0/ -o "$out/opensense-0.3.0.tar.gz" HEAD
 (cd "$out" && makepkg)
 ```
 
 ## OpenSense Driver source
+
+The DKMS version is tracked separately from the application version and changes when the kernel module source changes.
 
 The complete [OpenSense Driver source](drivers/opensense/) is included in this repository. Meson ships that source directly in the DKMS payload. The original credits and licensing notices remain in the C source. Run `modinfo opensense` to see module credits.
 

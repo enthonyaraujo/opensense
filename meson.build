@@ -1,7 +1,7 @@
 project(
   'opensense',
   'c',
-  version: '0.2.0',
+  version: '0.3.0',
   meson_version: '>=0.61',
   license: 'GPL-3.0-or-later',
   default_options: ['c_std=c17', 'warning_level=3'],
@@ -20,7 +20,8 @@ libexecdir = prefix / get_option('libexecdir')
 datadir = prefix / get_option('datadir')
 helper_install_path = libexecdir / 'opensense-helper'
 native_driver = get_option('package_driver')
-dkms_source_dir = native_driver ? '/usr/src/opensense-driver-' + meson.project_version() : datadir / 'opensense/driver'
+driver_version = '0.2.0'
+dkms_source_dir = native_driver ? '/usr/src/opensense-driver-' + driver_version : datadir / 'opensense/driver'
 
 c_args = [
   '-DOPENSENSE_LIBEXECDIR="@0@"'.format(libexecdir),
@@ -107,7 +108,7 @@ install_data(
 )
 
 driver_conf = configuration_data()
-driver_conf.set('VERSION', meson.project_version())
+driver_conf.set('VERSION', driver_version)
 driver_conf.set('DRIVER_SOURCE', dkms_source_dir)
 driver_conf.set('NATIVE', native_driver ? 'yes' : 'no')
 driver_conf.set('DRIVER_PACKAGE_HELPER', libexecdir / 'opensense-driver-package')

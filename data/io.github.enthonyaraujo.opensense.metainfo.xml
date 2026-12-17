@@ -33,6 +33,11 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-17">
+      <description>
+        <p>OpenSense Driver integration, improved fan diagnostics, and automatic migration of the permissions group after removing Linuwu-Sense.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-15">
       <description>
         <p>Complete Linuwu-Sense integration, async hardware operations, wake-safe NVIDIA auto-detection, modern platform-profile support, RGB controls, and assisted DKMS driver diagnostics.</p>
