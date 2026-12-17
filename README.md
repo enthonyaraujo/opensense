@@ -6,12 +6,12 @@ Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops 
 
 | Nitro | Predator |
 | --- | --- |
-| ![PNSense Nitro dashboard with orange accents and red temperatures](docs/images/pnsense.png) | ![PNSense Predator dashboard with cyan accents on dark blue](docs/images/pnsense-predator.png) |
+| ![PNSense Nitro dashboard with orange accents and temperature indicators](docs/images/pnsense.png) | ![PNSense Predator dashboard with cyan accents on dark blue](docs/images/pnsense-predator.png) |
 | Captured on an Acer Nitro ANV15-51 | Captured with a simulated Predator DMI identity |
 
 ## Features
 
-- **Automatic theme**: Orange with red temperature indicators on Nitro and cyan on dark blue on Predator. PNSense uses the laptop's DMI identity and falls back to the driver family when needed.
+- **Automatic theme**: Orange accents and temperature indicators on Nitro and cyan on dark blue on Predator. PNSense uses the laptop's DMI identity and falls back to the driver family when needed.
 - **Fan control**: Auto, Max, and Custom modes with real CPU and GPU RPM telemetry.
 - **Monitoring**: CPU and GPU temperature, load, frequency, and history charts (with wake-safe NVIDIA NVML).
 - **Power plan**: Separate AC and Battery profiles with persistence and automatic switching on power change. [NVIDIA and Eco adjustments](docs/gpu-profiles.md) are available on verified hardware.

@@ -14,8 +14,8 @@
     X(INK, ink, 0xE6E6E6, 0xE6E6E6) \
     X(MUTED, muted, 0x909090, 0xA3B3BB) \
     X(ACCENT_TEXT, accent_text, 0xFF995E, 0x6EDCEC) \
-    X(TEMPERATURE, temperature, 0xFF001E, 0x00C8EC) \
-    X(TEMPERATURE_TEXT, temperature_text, 0xFF5364, 0x6EDCEC) \
+    X(TEMPERATURE, temperature, 0xFF6624, 0x00C8EC) \
+    X(TEMPERATURE_TEXT, temperature_text, 0xFF995E, 0x6EDCEC) \
     X(ACCENT_FILL, accent_fill, 0x392216, 0x183744) \
     X(ACCENT_BASE, accent_base, 0x281910, 0x102633) \
     X(ACCENT_EDGE, accent_edge, 0x7A3E23, 0x2B6876) \
