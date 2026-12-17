@@ -2,19 +2,56 @@
 
 Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops on Linux, powered by **PNSense Driver**, based on [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense).
 
-## Nitro and Predator themes
+[Installation](#installation) · [Fan control](#fan-control) · [Power plans](#power-plans) · [Keyboard RGB](#keyboard-rgb) · [Driver diagnostics](#driver-diagnostics)
+
+## Dashboard and monitoring
+
+PNSense selects the theme from the laptop’s DMI identity or the driver family. The Nitro dashboard was captured on an ANV15-51. The Predator preview uses a simulated model identity.
 
 | Nitro | Predator |
 | --- | --- |
-| ![PNSense Nitro dashboard with orange accents and red temperatures](docs/images/pnsense.png) | ![PNSense Predator dashboard with cyan accents on dark blue](docs/images/pnsense-predator.png) |
+| ![Nitro dashboard with orange highlights](docs/images/pnsense.png) | ![Predator dashboard with cyan highlights](docs/images/pnsense-predator.png) |
 
-## Features
+The fan gauges show current CPU and GPU speeds in RPM. **Monitoring** plots the last 120 samples. Orange or cyan tracks temperature in °C and amber tracks load in percent. A dash indicates an unavailable reading. A suspended NVIDIA GPU can stay asleep while PNSense monitors the rest of the system.
 
-- **Automatic theme**: Orange accents and temperature indicators on Nitro and cyan on dark blue on Predator. PNSense uses the laptop's DMI identity and falls back to the driver family when needed.
-- **Fan control**: Auto, Max, and Custom modes with real CPU and GPU RPM telemetry.
-- **Monitoring**: CPU and GPU temperature, load, frequency, and history charts (with wake-safe NVIDIA NVML).
-- **Power plan**: Separate AC and Battery profiles with persistence and automatic switching on power change. [NVIDIA and Eco adjustments](docs/gpu-profiles.md) are available on verified hardware.
-- **Hardware settings**: 80% battery limiter, battery calibration, USB charging cutoff, keyboard backlight/RGB, LCD override, and NitroSense key shortcut.
+## Fan control
+
+Choose **Auto** for firmware control or **Max** for maximum cooling. In **Custom**, each fan has its own Auto button. Turn Auto off for the fan you want to adjust, then release its slider to apply a speed between 50% and 100%.
+
+![Custom fan controls with independent CPU and GPU sliders](docs/images/fans.png)
+
+## Power plans
+
+Select **AC** or **Battery**, then choose a profile for that power source. The current source’s profile takes effect immediately. PNSense saves the other choice for the next time you plug in or unplug the laptop. Available modes depend on the firmware and power source.
+
+![Battery profile selection with Eco and Balanced on an Acer Nitro](docs/images/power.png)
+
+See [NVIDIA and Eco adjustments](docs/gpu-profiles.md) for model-specific behavior.
+
+## Hardware settings
+
+Open the gear icon and select **Hardware**. On the Nitro ANV15-51 you can limit charging to 80%, set the keyboard backlight to turn off after 30 seconds and start battery calibration while connected to AC. Other models may also expose USB charging cutoff, boot sound, LCD override or CoolBoost.
+
+![Hardware settings on a Nitro ANV15-51](docs/images/hardware.png)
+
+## Keyboard RGB
+
+Open **Settings → Keyboard RGB**. The preview updates as you choose a color on the wheel, edit the RGB values or adjust brightness. Use **Apply effect** or **Apply zones** to send the settings to the keyboard.
+
+| Whole keyboard | Individual zones |
+| --- | --- |
+| ![Static orange lighting with the color wheel and RGB inputs](docs/images/demo-rgb.png) | ![Four keyboard zones with different colors and Zone 1 selected](docs/images/rgb-zones.png) |
+| Select **All** and choose an effect below the color wheel. **Static** holds one color. **Breathing** pulses at the selected speed. | Click a section of the keyboard or select **Zone 1** through **Zone 4**. Choose a color for each zone before applying them together. |
+
+Both previews use simulated RGB controls. PNSense shows the options the driver exposes. On the Nitro ANV15-51 shown below, the backlight timeout is available under **Hardware** and the RGB tab explains why color controls are hidden.
+
+![Keyboard RGB on a Nitro without four-zone lighting](docs/images/real-rgb.png)
+
+## Driver diagnostics
+
+Open **Settings → Driver** to check the loaded module, kernel, DKMS status, Secure Boot and write permissions. **Refresh diagnostics** updates the readings. Expand **Kernel diagnostic log** to investigate a driver error. On supported GNOME systems, the NitroSense key button binds or unbinds the launcher shortcut.
+
+![Driver status, hardware readings and NitroSense shortcut on Fedora](docs/images/driver.png)
 
 ## Installation
 
