@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.enthonyaraujo.opensense</id>
-  <name>OpenSense</name>
-  <summary>Native Linux hardware monitor and control frontend for Acer Nitro and Predator laptops</summary>
+  <id>io.github.enthonyaraujo.pnsense</id>
+  <name>PNSense</name>
+  <summary>Predator/Nitro Sense for Linux</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <launchable type="desktop-id">io.github.enthonyaraujo.opensense.desktop</launchable>
-  <url type="homepage">https://github.com/enthonyaraujo/opensense</url>
-  <url type="bugtracker">https://github.com/enthonyaraujo/opensense/issues</url>
+  <launchable type="desktop-id">io.github.enthonyaraujo.pnsense.desktop</launchable>
+  <url type="homepage">https://github.com/enthonyaraujo/pnsense</url>
+  <url type="bugtracker">https://github.com/enthonyaraujo/pnsense/issues</url>
   <developer id="io.github.enthonyaraujo">
     <name>Enthony Araujo</name>
   </developer>
   <description>
     <p>
-      OpenSense is a lightweight, native C and GTK4 desktop application inspired by Acer NitroSense,
-      providing real-time hardware monitoring and control on Linux through OpenSense Driver, based on Linuwu-Sense.
+      PNSense is a lightweight, native C and GTK4 desktop application inspired by Acer NitroSense,
+      providing real-time hardware monitoring and control on Linux through PNSense Driver, based on Linuwu-Sense.
     </p>
     <ul>
       <li>Real CPU and GPU fan RPM monitoring with Auto, Max, and independent Custom speed modes</li>
       <li>CPU and GPU temperature, utilization, and frequency monitoring with wake-safe NVIDIA NVML support</li>
       <li>Firmware-exposed thermal profiles supporting both modern and legacy Linux platform-profile interfaces</li>
       <li>Battery health, 80% charge limiter, confirmed calibration, USB charging cutoff, and RGB keyboard controls</li>
-      <li>Built-in OpenSense Driver diagnostics and Polkit-authorized assisted DKMS setup</li>
+      <li>Built-in PNSense Driver diagnostics and Polkit-authorized assisted DKMS setup</li>
     </ul>
   </description>
   <categories>
@@ -29,13 +29,13 @@
     <category>Monitor</category>
   </categories>
   <provides>
-    <binary>opensense</binary>
+    <binary>pnsense</binary>
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="0.2.0" date="2026-12-15">
+    <release version="0.1.0" date="2026-12-17">
       <description>
-        <p>Complete Linuwu-Sense integration, async hardware operations, wake-safe NVIDIA auto-detection, modern platform-profile support, RGB controls, and assisted DKMS driver diagnostics.</p>
+        <p>First PNSense release with hardware monitoring, fan controls, thermal profiles and migration from OpenSense.</p>
       </description>
     </release>
   </releases>

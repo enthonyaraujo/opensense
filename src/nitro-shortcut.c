@@ -5,7 +5,7 @@
 #define MEDIA_KEYS "org.gnome.settings-daemon.plugins.media-keys"
 #define CUSTOM_KEY MEDIA_KEYS ".custom-keybinding"
 #define CUSTOM_LIST "custom-keybindings"
-#define SHORTCUT_PATH "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/opensense-nitro/"
+#define SHORTCUT_PATH "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/pnsense/"
 #define NITRO_KEY "XF86Launch1"
 
 static gboolean matches_model(void) {
@@ -55,8 +55,11 @@ static gboolean has_builtin_conflict(GSettingsSchemaSource *source) {
     return FALSE;
 }
 
-static gboolean has_custom_conflict(GSettingsSchema *schema, char **paths) {
+static gboolean has_custom_conflict(GSettingsSchema *schema, char **paths, int previous) {
+
     for (gsize i = 0; paths[i]; i++) {
+        if ((int)i == previous)
+            continue;
         if (g_str_equal(paths[i], SHORTCUT_PATH))
             return TRUE;
 
@@ -73,11 +76,66 @@ static gboolean has_custom_conflict(GSettingsSchema *schema, char **paths) {
     return FALSE;
 }
 
-int main(void) {
-    if (geteuid() == 0 || !matches_model())
+/* User units and GSettings belong to the logged-in user, not package scripts. */
+static gboolean user_systemctl(const char *action, const char *option, const char *unit) {
+    const char *argv[] = {"systemctl", "--user", action, option, unit, NULL};
+    g_autoptr(GSubprocess) cmd = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_NONE, NULL);
+    return cmd && g_subprocess_wait_check(cmd, NULL, NULL);
+}
+
+static void migrate_power_service(void) {
+    g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "systemd/user", NULL);
+    g_autofree char *link = g_build_filename(dir, "default.target.wants/opensense-power.service", NULL);
+    g_autofree char *target = g_file_read_link(link, NULL);
+    if (!target)
+        return;
+    g_autofree char *local = g_build_filename(dir, "opensense-power.service", NULL);
+    if (g_file_test(local, G_FILE_TEST_EXISTS)) {
+        g_autofree char *text = NULL;
+        if (!g_file_get_contents(local, &text, NULL, NULL) ||
+            !strstr(text, "Description=OpenSense AC/Battery Power Plan Switcher\n") ||
+            !strstr(text, "/opensense --power-daemon\n"))
+            return;
+    }
+    if (strcmp(target, "/usr/lib/systemd/user/opensense-power.service") &&
+        strcmp(target, "/usr/local/lib/systemd/user/opensense-power.service") &&
+        strcmp(target, local) && strcmp(target, "../opensense-power.service"))
+        return;
+    if (user_systemctl("daemon-reload", NULL, NULL) &&
+        user_systemctl("enable", "--now", "pnsense-power.service")) {
+        user_systemctl("stop", "opensense-power.service", NULL);
+        unlink(link);
+    }
+}
+
+static int previous_shortcut(GSettingsSchema *schema, char **paths) {
+    const char *automatic = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/opensense-nitro/";
+    const char *manual = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/opensense/";
+    for (int i = 0; paths[i]; i++) {
+        if (strcmp(paths[i], automatic) && strcmp(paths[i], manual))
+            continue;
+        g_autoptr(GSettings) old = g_settings_new_full(schema, NULL, paths[i]);
+        g_autofree char *name = g_settings_get_string(old, "name");
+        g_autofree char *command = g_settings_get_string(old, "command");
+        g_autofree char *binding = g_settings_get_string(old, "binding");
+        if (is_nitro_key(binding) &&
+            (!strcmp(name, "OpenSense") || !strcmp(name, "OpenSense (NitroSense Key)")) &&
+            (!strcmp(command, "opensense") || !strcmp(command, "/usr/bin/opensense") ||
+             !strcmp(command, "/usr/local/bin/opensense")))
+            return i;
+    }
+    return -1;
+}
+
+int main(int argc, char **argv) {
+    if (geteuid() == 0)
+        return 0;
+    migrate_power_service();
+    const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+    if (!desktop || !strstr(desktop, "GNOME"))
         return 0;
 
-    g_autofree char *state_dir = g_build_filename(g_get_user_state_dir(), "opensense", NULL);
+    g_autofree char *state_dir = g_build_filename(g_get_user_state_dir(), "pnsense", NULL);
     g_autofree char *marker = g_build_filename(state_dir, "nitro-shortcut-configured", NULL);
     if (g_file_test(marker, G_FILE_TEST_EXISTS))
         return 0;
@@ -93,7 +151,13 @@ int main(void) {
 
     g_autoptr(GSettings) media = g_settings_new_full(media_schema, NULL, NULL);
     g_auto(GStrv) paths = g_settings_get_strv(media, CUSTOM_LIST);
-    if (!g_settings_is_writable(media, CUSTOM_LIST) || has_custom_conflict(custom_schema, paths))
+    int previous = previous_shortcut(custom_schema, paths);
+    g_autofree char *old_marker = g_build_filename(g_get_user_state_dir(), "opensense",
+                                                  "nitro-shortcut-configured", NULL);
+    if (previous < 0 && ((argc > 1 && !strcmp(argv[1], "--migrate")) ||
+                         !matches_model() || g_file_test(old_marker, G_FILE_TEST_EXISTS)))
+        return 0;
+    if (!g_settings_is_writable(media, CUSTOM_LIST) || has_custom_conflict(custom_schema, paths, previous))
         return 0;
 
     g_autoptr(GSettings) shortcut = g_settings_new_full(custom_schema, NULL, SHORTCUT_PATH);
@@ -108,16 +172,17 @@ int main(void) {
         return 1;
 
     g_settings_delay(shortcut);
-    if (!g_settings_set_string(shortcut, "name", "OpenSense") ||
-        !g_settings_set_string(shortcut, "command", "opensense") ||
+    if (!g_settings_set_string(shortcut, "name", "PNSense") ||
+        !g_settings_set_string(shortcut, "command", "pnsense") ||
         !g_settings_set_string(shortcut, "binding", NITRO_KEY))
         return 1;
     g_settings_apply(shortcut);
 
     g_autoptr(GPtrArray) updated = g_ptr_array_new();
     for (gsize i = 0; paths[i]; i++)
-        g_ptr_array_add(updated, paths[i]);
-    g_ptr_array_add(updated, (gpointer) SHORTCUT_PATH);
+        g_ptr_array_add(updated, (int)i == previous ? (gpointer) SHORTCUT_PATH : paths[i]);
+    if (previous < 0)
+        g_ptr_array_add(updated, (gpointer) SHORTCUT_PATH);
     g_ptr_array_add(updated, NULL);
     if (!g_settings_set_strv(media, CUSTOM_LIST, (const char *const *) updated->pdata))
         return 1;

@@ -14,12 +14,12 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#ifndef OPENSENSE_LIBEXECDIR
-#define OPENSENSE_LIBEXECDIR "/usr/libexec"
+#ifndef PNSENSE_LIBEXECDIR
+#define PNSENSE_LIBEXECDIR "/usr/libexec"
 #endif
 
-#ifndef OPENSENSE_DATADIR
-#define OPENSENSE_DATADIR "/usr/share/opensense"
+#ifndef PNSENSE_DATADIR
+#define PNSENSE_DATADIR "/usr/share/pnsense"
 #endif
 
 static char *root_join(const char *abs_path) {
@@ -152,7 +152,8 @@ static void inspect_dkms(DriverDiagnostics *d) {
     g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
     GString *matched = g_string_new(NULL);
     for (int i = 0; lines[i]; i++) {
-        if (g_str_has_prefix(lines[i], "opensense-driver/") ||
+        if (g_str_has_prefix(lines[i], "pnsense-driver/") ||
+            g_str_has_prefix(lines[i], "opensense-driver/") ||
             g_str_has_prefix(lines[i], "opensense-linuwu-sense/") ||
             g_str_has_prefix(lines[i], "linuwu-sense/") ||
             g_str_has_prefix(lines[i], "linuwu_sense/")) {
@@ -173,12 +174,15 @@ static void inspect_group_membership(DriverDiagnostics *d) {
     if (is_mock_root())
         return;
 
-    g_autofree char *rules = read_sys("/etc/tmpfiles.d/opensense.conf");
-    gboolean legacy = rules ? g_str_has_prefix(rules, "# Managed by OpenSense Driver (linuwu_sense)")
+    g_autofree char *rules = read_sys("/etc/tmpfiles.d/pnsense.conf");
+    gboolean legacy = rules ? g_str_has_prefix(rules, "# Managed by PNSense Driver (linuwu_sense)")
                             : d->legacy_module_loaded;
-    struct group *gr = getgrnam(legacy ? "linuwu_sense" : "opensense");
+    gboolean old_group = rules && g_str_has_prefix(rules, "# Managed by PNSense Driver (opensense)");
+    struct group *gr = getgrnam(old_group ? "opensense" : legacy ? "linuwu_sense" : "pnsense");
     if (!gr && !rules)
-        gr = getgrnam(legacy ? "opensense" : "linuwu_sense");
+        gr = getgrnam("opensense");
+    if (!gr && !rules)
+        gr = getgrnam(legacy ? "pnsense" : "linuwu_sense");
     if (!gr) {
         d->group_exists = FALSE;
         return;
@@ -231,7 +235,7 @@ static void inspect_kernel_logs(DriverDiagnostics *d) {
     GString *excerpt = g_string_new(NULL);
     int found = 0;
     for (int i = 0; lines[i]; i++) {
-        if (strstr(lines[i], "opensense:") || strstr(lines[i], "linuwu_sense") ||
+        if (strstr(lines[i], "pnsense:") || strstr(lines[i], "opensense:") || strstr(lines[i], "linuwu_sense") ||
             (strstr(lines[i], "acer_wmi") && (strstr(lines[i], "fail") || strstr(lines[i], "Error") || strstr(lines[i], "Unknown")))) {
             if (excerpt->len > 0)
                 g_string_append_c(excerpt, '\n');
@@ -246,21 +250,21 @@ static void inspect_kernel_logs(DriverDiagnostics *d) {
 }
 
 char *driver_find_helper_path(void) {
-    const char *env = g_getenv("OPENSENSE_HELPER");
+    const char *env = g_getenv("PNSENSE_HELPER");
     if (env && *env && access(env, X_OK) == 0)
         return g_strdup(env);
 
     /* 1. Installed system libexec path (preferred for Polkit policy match) */
-    g_autofree char *sys_helper = g_build_filename(OPENSENSE_LIBEXECDIR, "opensense-helper", NULL);
+    g_autofree char *sys_helper = g_build_filename(PNSENSE_LIBEXECDIR, "pnsense-helper", NULL);
     if (access(sys_helper, X_OK) == 0)
         return g_steal_pointer(&sys_helper);
 
     /* 2. Local build/development repository path */
     const char *candidates[] = {
-        "./scripts/opensense-helper",
-        "../scripts/opensense-helper",
-        "/usr/local/libexec/opensense-helper",
-        "/usr/lib/opensense/opensense-helper",
+        "./scripts/pnsense-helper",
+        "../scripts/pnsense-helper",
+        "/usr/local/libexec/pnsense-helper",
+        "/usr/lib/pnsense/pnsense-helper",
         NULL
     };
     for (int i = 0; candidates[i]; i++) {
@@ -271,10 +275,10 @@ char *driver_find_helper_path(void) {
 }
 
 char *driver_find_source_dir(void) {
-#ifdef OPENSENSE_DKMS_SOURCE
-    if (g_file_test(OPENSENSE_DKMS_SOURCE "/dkms.conf", G_FILE_TEST_IS_REGULAR) &&
-        g_file_test(OPENSENSE_DKMS_SOURCE "/src/opensense.c", G_FILE_TEST_IS_REGULAR))
-        return g_strdup(OPENSENSE_DKMS_SOURCE);
+#ifdef PNSENSE_DKMS_SOURCE
+    if (g_file_test(PNSENSE_DKMS_SOURCE "/dkms.conf", G_FILE_TEST_IS_REGULAR) &&
+        g_file_test(PNSENSE_DKMS_SOURCE "/src/pnsense.c", G_FILE_TEST_IS_REGULAR))
+        return g_strdup(PNSENSE_DKMS_SOURCE);
 #endif
     return NULL;
 }
@@ -384,24 +388,26 @@ void driver_diagnose(DriverDiagnostics *d) {
     }
 
     /* 3. Modules & conflicts */
-    g_autofree char *mod_current = root_join("/sys/module/opensense");
+    g_autofree char *mod_current = root_join("/sys/module/pnsense");
+    g_autofree char *mod_old = root_join("/sys/module/opensense");
+    gboolean old_loaded = g_file_test(mod_old, G_FILE_TEST_IS_DIR);
     g_autofree char *mod_linuwu = root_join("/sys/module/linuwu_sense");
     g_autofree char *mod_acer = root_join("/sys/module/acer_wmi");
     g_autofree char *bl_file = root_join("/etc/modprobe.d/blacklist-acer_wmi.conf");
     g_autofree char *tmpf = root_join("/etc/tmpfiles.d/linuwu_sense.conf");
     g_autofree char *udev = root_join("/etc/udev/rules.d/99-linuwu-sense.rules");
 
-    d->legacy_module_loaded = g_file_test(mod_linuwu, G_FILE_TEST_IS_DIR);
+    d->legacy_module_loaded = old_loaded || g_file_test(mod_linuwu, G_FILE_TEST_IS_DIR);
     d->module_loaded = g_file_test(mod_current, G_FILE_TEST_IS_DIR) || d->legacy_module_loaded;
     d->acer_wmi_loaded = g_file_test(mod_acer, G_FILE_TEST_IS_DIR);
     d->acer_wmi_blacklisted = g_file_test(bl_file, G_FILE_TEST_EXISTS);
-    g_autofree char *new_tmpf = root_join("/etc/tmpfiles.d/opensense.conf");
-    g_autofree char *new_udev = root_join("/etc/udev/rules.d/99-opensense.rules");
+    g_autofree char *new_tmpf = root_join("/etc/tmpfiles.d/pnsense.conf");
+    g_autofree char *new_udev = root_join("/etc/udev/rules.d/99-pnsense.rules");
     d->tmpfiles_configured = g_file_test(new_tmpf, G_FILE_TEST_EXISTS) || g_file_test(tmpf, G_FILE_TEST_EXISTS);
     d->udev_configured = g_file_test(new_udev, G_FILE_TEST_EXISTS) || g_file_test(udev, G_FILE_TEST_EXISTS);
 
-    gboolean current_installed = check_module_ko_for_kernel(d->kernel_release, "opensense");
-    d->module_installed = current_installed || check_module_ko_for_kernel(d->kernel_release, "linuwu_sense");
+    gboolean current_installed = check_module_ko_for_kernel(d->kernel_release, "pnsense");
+    d->module_installed = current_installed || check_module_ko_for_kernel(d->kernel_release, "opensense") || check_module_ko_for_kernel(d->kernel_release, "linuwu_sense");
     inspect_dkms(d);
     inspect_group_membership(d);
 
@@ -450,18 +456,19 @@ void driver_diagnose(DriverDiagnostics *d) {
         g_snprintf(d->summary, sizeof(d->summary),
                    "Hardware vendor '%s' is not an Acer/Nitro/Predator laptop.", d->vendor);
         g_strlcpy(d->guidance,
-                  "OpenSense Driver only supports Acer Nitro/Predator WMI firmware. Standard CPU/GPU/battery monitoring still works.",
+                  "PNSense Driver only supports Acer Nitro/Predator WMI firmware. Standard CPU/GPU/battery monitoring still works.",
                   sizeof(d->guidance));
     } else if (d->legacy_module_loaded && d->sense_sysfs_present) {
         d->state = d->sysfs_writable ? DRIVER_STATE_OPERATIONAL : DRIVER_STATE_READ_ONLY;
-        g_strlcpy(d->summary, "OpenSense Driver compatibility mode (Linuwu-Sense active).", sizeof(d->summary));
+        g_strlcpy(d->summary, old_loaded ? "PNSense Driver compatibility mode (OpenSense active)."
+                                         : "PNSense Driver compatibility mode (Linuwu-Sense active).", sizeof(d->summary));
         g_strlcpy(d->guidance, current_installed
-                  ? "Restart to load OpenSense Driver. Check custom module startup rules if this message persists."
-                  : "Use Repair to install OpenSense Driver before restarting.", sizeof(d->guidance));
+                  ? "Restart to load PNSense Driver. Check custom module startup rules if this message persists."
+                  : "Use Repair to install PNSense Driver before restarting.", sizeof(d->guidance));
     } else if (d->module_loaded && d->sense_sysfs_present && d->sysfs_writable) {
         d->state = DRIVER_STATE_OPERATIONAL;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "OpenSense Driver active (%s) with writable controls on kernel %s.",
+                   "PNSense Driver active (%s) with writable controls on kernel %s.",
                    d->sense_family, d->kernel_release);
         g_strlcpy(d->guidance,
                   "Hardware monitoring and controls are ready.",
@@ -470,7 +477,7 @@ void driver_diagnose(DriverDiagnostics *d) {
         if (d->user_in_group_config && !d->user_in_group_session) {
             d->state = DRIVER_STATE_NEEDS_RELOGIN;
             g_strlcpy(d->summary,
-                      "OpenSense Driver is loaded; user was added to driver group but session is not refreshed.",
+                      "PNSense Driver is loaded; user was added to driver group but session is not refreshed.",
                       sizeof(d->summary));
             g_strlcpy(d->guidance,
                       "Log out and log back in for passwordless control, or use Polkit authorization when applying settings.",
@@ -478,7 +485,7 @@ void driver_diagnose(DriverDiagnostics *d) {
         } else {
             d->state = DRIVER_STATE_READ_ONLY;
             g_strlcpy(d->summary,
-                      "OpenSense Driver is loaded, but sysfs attributes are read-only for the current user.",
+                      "PNSense Driver is loaded, but sysfs attributes are read-only for the current user.",
                       sizeof(d->summary));
             g_strlcpy(d->guidance,
                       "Run 'Repair / Fix Permissions' in Settings → Driver to configure the driver group, udev, and tmpfiles rules (0664).",
@@ -490,47 +497,47 @@ void driver_diagnose(DriverDiagnostics *d) {
                    "Driver loaded, but neither nitro_sense nor predator_sense sysfs appeared for '%s'.",
                    d->product_name);
         g_strlcpy(d->guidance,
-                  "Check kernel logs below. Your model may require a module parameter (nitro_v4=1 or predator_v4=1) or a newer OpenSense Driver commit.",
+                  "Check kernel logs below. Your model may require a module parameter (nitro_v4=1 or predator_v4=1) or a newer PNSense Driver commit.",
                   sizeof(d->guidance));
     } else if (d->dkms_registered && !d->dkms_installed_for_running_kernel && !d->module_installed) {
         d->state = DRIVER_STATE_KERNEL_MISMATCH;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "OpenSense Driver DKMS module is missing for running kernel %s (likely after a kernel update).",
+                   "PNSense Driver DKMS module is missing for running kernel %s (likely after a kernel update).",
                    d->kernel_release);
         g_strlcpy(d->guidance,
-                  "Use 'Repair / Rebuild' in Settings → Driver to rebuild and install opensense for the running kernel.",
+                  "Use 'Repair / Rebuild' in Settings → Driver to rebuild and install pnsense for the running kernel.",
                   sizeof(d->guidance));
     } else if (d->module_installed && !d->module_loaded) {
         if (d->secure_boot == 1 && !d->mok_keys_present) {
             d->state = DRIVER_STATE_SECURE_BOOT_BLOCKED;
             g_strlcpy(d->summary,
-                      "OpenSense Driver is installed but not loaded; Secure Boot is enabled and no MOK signing keys were detected.",
+                      "PNSense Driver is installed but not loaded; Secure Boot is enabled and no MOK signing keys were detected.",
                       sizeof(d->summary));
             g_strlcpy(d->guidance,
-                      "Sign the module with an enrolled MOK key (~/module-signing/MOK.{priv,der}). OpenSense never disables Secure Boot automatically.",
+                      "Sign the module with an enrolled MOK key (~/module-signing/MOK.{priv,der}). PNSense never disables Secure Boot automatically.",
                       sizeof(d->guidance));
         } else {
             d->state = DRIVER_STATE_INSTALLED_NOT_LOADED;
             g_snprintf(d->summary, sizeof(d->summary),
-                       "OpenSense Driver is installed for kernel %s but not currently loaded%s.",
+                       "PNSense Driver is installed for kernel %s but not currently loaded%s.",
                        d->kernel_release,
                        d->acer_wmi_loaded ? " (conflicting stock acer_wmi is loaded)" : "");
             g_strlcpy(d->guidance,
-                      "Click 'Load Module' in Settings → Driver to unload acer_wmi and load opensense.",
+                      "Click 'Load Module' in Settings → Driver to unload acer_wmi and load pnsense.",
                       sizeof(d->guidance));
         }
     } else if (d->secure_boot == 1 && !d->mok_keys_present) {
         d->state = DRIVER_STATE_SECURE_BOOT_BLOCKED;
         g_strlcpy(d->summary,
-                  "OpenSense Driver is not installed and Secure Boot is enabled without local MOK keys.",
+                  "PNSense Driver is not installed and Secure Boot is enabled without local MOK keys.",
                   sizeof(d->summary));
         g_strlcpy(d->guidance,
-                  "Create and enroll a MOK keypair in ~/module-signing/ before installing. OpenSense will not disable Secure Boot.",
+                  "Create and enroll a MOK keypair in ~/module-signing/ before installing. PNSense will not disable Secure Boot.",
                   sizeof(d->guidance));
     } else if (d->acer_wmi_loaded) {
         d->state = DRIVER_STATE_CONFLICT_ACER_WMI;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "OpenSense Driver is not installed; stock acer_wmi is active on %s.",
+                   "PNSense Driver is not installed; stock acer_wmi is active on %s.",
                    d->product_name);
         if (!d->has_dkms || !d->has_kernel_headers) {
             g_snprintf(d->guidance, sizeof(d->guidance),
@@ -540,13 +547,13 @@ void driver_diagnose(DriverDiagnostics *d) {
                        !d->has_kernel_headers ? "kernel headers" : "");
         } else {
             g_strlcpy(d->guidance,
-                      "Click 'Install Driver' below to build via DKMS, activate OpenSense Driver, and configure 0664 permissions.",
+                      "Click 'Install Driver' below to build via DKMS, activate PNSense Driver, and configure 0664 permissions.",
                       sizeof(d->guidance));
         }
     } else {
         d->state = DRIVER_STATE_NOT_INSTALLED;
         g_snprintf(d->summary, sizeof(d->summary),
-                   "OpenSense Driver is not installed for kernel %s.",
+                   "PNSense Driver is not installed for kernel %s.",
                    d->kernel_release);
         if (!d->has_dkms || !d->has_kernel_headers) {
             g_snprintf(d->guidance, sizeof(d->guidance),
@@ -568,14 +575,14 @@ char *driver_describe_action(DriverAction action, const DriverDiagnostics *diag)
     case DRIVER_ACTION_INSTALL:
     case DRIVER_ACTION_REPAIR:
         return g_strdup_printf(
-            "Set up OpenSense Driver via DKMS for kernel %s, migrate managed startup rules, "
+            "Set up PNSense Driver via DKMS for kernel %s, migrate managed startup rules, "
             "and grant your user hardware access. An active Linuwu-Sense module stays loaded "
             "until restart. Secure Boot settings are unchanged.", kver);
     case DRIVER_ACTION_LOAD:
-        return g_strdup("Activate OpenSense Driver, replacing stock acer_wmi if necessary. "
+        return g_strdup("Activate PNSense Driver, replacing stock acer_wmi if necessary. "
                         "An active Linuwu-Sense module stays loaded until restart.");
     case DRIVER_ACTION_UNINSTALL:
-        return g_strdup("Remove the manually installed OpenSense Driver and restore acer_wmi. "
+        return g_strdup("Remove the manually installed PNSense Driver and restore acer_wmi. "
                         "For package installations, use the system package manager.");
     default:
         return g_strdup("Unknown driver operation.");
@@ -591,7 +598,7 @@ gboolean driver_run_action(DriverAction action,
 
     if (geteuid() == 0) {
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_ACCES,
-                            "Do not run OpenSense as root.");
+                            "Do not run PNSense as root.");
         return FALSE;
     }
 
@@ -600,7 +607,7 @@ gboolean driver_run_action(DriverAction action,
                                   : driver_find_helper_path();
     if (!helper || access(helper, X_OK) != 0) {
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_NOENT,
-                            "Privileged helper (opensense-helper) was not found or is not executable.");
+                            "Privileged helper (pnsense-helper) was not found or is not executable.");
         return FALSE;
     }
 
@@ -627,7 +634,7 @@ gboolean driver_run_action(DriverAction action,
         if (!src || !*src) {
             g_ptr_array_free(args, TRUE);
             g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_NOENT,
-                                "OpenSense Driver source is missing. Reinstall OpenSense with its driver payload.");
+                                "PNSense Driver source is missing. Reinstall PNSense with its driver payload.");
             return FALSE;
         }
         g_ptr_array_add(args, (char *)(action == DRIVER_ACTION_INSTALL ? "install" : "repair"));
@@ -680,7 +687,7 @@ gboolean driver_run_action(DriverAction action,
 
 /* --- GNOME NitroSense physical hotkey (XF86Launch1 / KEY_PROG1) integration --- */
 
-#define GNOME_KB_BASE "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/opensense/"
+#define GNOME_KB_BASE "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/pnsense/"
 #define GNOME_MEDIA_SCHEMA "org.gnome.settings-daemon.plugins.media-keys"
 #define GNOME_CUSTOM_SCHEMA "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:" GNOME_KB_BASE
 
@@ -752,9 +759,9 @@ gboolean driver_gnome_hotkey_set_bound(gboolean enable, GError **error) {
     g_ptr_array_free(items, TRUE);
 
     if (enable) {
-        g_autofree char *exe = g_find_program_in_path("opensense");
-        const char *cmd = exe ? exe : "opensense";
-        char *set1[] = {gs, "set", GNOME_CUSTOM_SCHEMA, "name", "OpenSense (NitroSense Key)", NULL};
+        g_autofree char *exe = g_find_program_in_path("pnsense");
+        const char *cmd = exe ? exe : "pnsense";
+        char *set1[] = {gs, "set", GNOME_CUSTOM_SCHEMA, "name", "PNSense (NitroSense Key)", NULL};
         char *set2[] = {gs, "set", GNOME_CUSTOM_SCHEMA, "command", (char *)cmd, NULL};
         char *set3[] = {gs, "set", GNOME_CUSTOM_SCHEMA, "binding", "XF86Launch1", NULL};
         g_spawn_sync(NULL, set1, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, NULL);
@@ -786,7 +793,7 @@ static void ensure_daemon_thread(GTask *task, gpointer source, gpointer task_dat
     /* Resolve current executable so daemon works whether installed or run from build/ */
     char exe_buf[512] = {0};
     ssize_t n = readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
-    g_autofree char *exe = (n > 0) ? g_strdup(exe_buf) : g_find_program_in_path("opensense");
+    g_autofree char *exe = (n > 0) ? g_strdup(exe_buf) : g_find_program_in_path("pnsense");
     if (!exe || !g_file_test(exe, G_FILE_TEST_IS_EXECUTABLE)) {
         g_task_return_boolean(task, FALSE);
         return;
@@ -794,15 +801,15 @@ static void ensure_daemon_thread(GTask *task, gpointer source, gpointer task_dat
 
     const char *cfg = g_get_user_config_dir();
     g_autofree char *unit_dir = g_build_filename(cfg, "systemd", "user", NULL);
-    g_autofree char *unit_path = g_build_filename(unit_dir, "opensense-power.service", NULL);
-    const char *sys_unit = "/usr/lib/systemd/user/opensense-power.service";
+    g_autofree char *unit_path = g_build_filename(unit_dir, "pnsense-power.service", NULL);
+    const char *sys_unit = "/usr/lib/systemd/user/pnsense-power.service";
 
     /* Write user unit if system unit isn't installed or if running a local build */
     if (!g_file_test(sys_unit, G_FILE_TEST_EXISTS) || strstr(exe, "/build/")) {
         if (g_mkdir_with_parents(unit_dir, 0755) == 0) {
             g_autofree char *unit_content = g_strdup_printf(
                 "[Unit]\n"
-                "Description=OpenSense AC/Battery Power Plan Switcher\n"
+                "Description=PNSense AC/Battery Power Plan Switcher\n"
                 "After=graphical-session.target\n\n"
                 "[Service]\n"
                 "Type=simple\n"
@@ -824,7 +831,7 @@ static void ensure_daemon_thread(GTask *task, gpointer source, gpointer task_dat
     g_spawn_sync(NULL, reload_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                  NULL, NULL, NULL, NULL, &st, NULL);
 
-    char *enable_argv[] = {sctl, "--user", "enable", "--now", "opensense-power.service", NULL};
+    char *enable_argv[] = {sctl, "--user", "enable", "--now", "pnsense-power.service", NULL};
     g_spawn_sync(NULL, enable_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                  NULL, NULL, NULL, NULL, &st, NULL);
 

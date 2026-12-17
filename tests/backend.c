@@ -2,6 +2,7 @@
 
 #include "backend.h"
 #include "driver.h"
+#include "gpu-profile.h"
 
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -40,7 +41,7 @@ static void rm_rf(const char *path) {
 
 static char *make_mock_root(void) {
     GError *err = NULL;
-    char *dir = g_dir_make_tmp("opensense-test-XXXXXX", &err);
+    char *dir = g_dir_make_tmp("pnsense-test-XXXXXX", &err);
     g_assert_no_error(err);
     g_assert_nonnull(dir);
     return dir;
@@ -303,11 +304,15 @@ static void test_writes_validation_and_permissions(void) {
 
     /* Persistent AC/Battery power plans & per-source filtering */
     g_autofree char *cfg_dir = g_build_filename(root, "cfg", NULL);
-    g_setenv("OPENSENSE_CONFIG_DIR", cfg_dir, TRUE);
+    g_setenv("PNSENSE_CONFIG_DIR", cfg_dir, TRUE);
     char ac_p[64], bat_p[64];
     sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
     g_assert_cmpstr(ac_p, ==, "");
     g_assert_cmpstr(bat_p, ==, "");
+    write_mock_file(cfg_dir, "/opensense/power_plans.ini", "[power_plans]\nac=quiet\nbattery=balanced\n");
+    sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
+    g_assert_cmpstr(ac_p, ==, "quiet");
+    g_assert_cmpstr(bat_p, ==, "balanced");
 
     g_assert_true(sense_save_power_plan(TRUE, "balanced-performance", &err));
     g_assert_no_error(err);
@@ -324,7 +329,7 @@ static void test_writes_validation_and_permissions(void) {
     sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
     g_assert_cmpstr(ac_p, ==, "balanced-performance");
     g_assert_cmpstr(bat_p, ==, "low-power");
-    g_unsetenv("OPENSENSE_CONFIG_DIR");
+    g_unsetenv("PNSENSE_CONFIG_DIR");
 
     /* Read-only permission rejection */
     g_autofree char *fan_file = g_strconcat(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", NULL);
@@ -397,14 +402,14 @@ static void test_driver_upgrade(void) {
     sense_set_root(root);
     sense_set_polkit_helper(NULL, FALSE);
     g_autofree char *legacy = g_strconcat(root, "/sys/module/linuwu_sense", NULL);
-    g_autofree char *current = g_strconcat(root, "/sys/module/opensense", NULL);
+    g_autofree char *current = g_strconcat(root, "/sys/module/pnsense", NULL);
     g_autofree char *old_ko = g_strconcat(root, "/lib/modules/7.3.8-300.fc45.x86_64/extra/linuwu_sense.ko.xz", NULL);
     g_assert_cmpint(g_unlink(old_ko), ==, 0);
-    write_mock_file(root, "/lib/modules/7.3.8-300.fc45.x86_64/updates/dkms/opensense.ko.zst", "test");
+    write_mock_file(root, "/lib/modules/7.3.8-300.fc45.x86_64/updates/dkms/pnsense.ko.zst", "test");
     write_mock_file(root, "/var/lib/dkms/status.txt",
-                    "opensense-driver/0.2.0, 7.3.8-300.fc45.x86_64, x86_64: installed\n");
-    write_mock_file(root, "/etc/tmpfiles.d/opensense.conf", "# Managed by OpenSense Driver (opensense)\n");
-    write_mock_file(root, "/etc/udev/rules.d/99-opensense.rules", "# Managed by OpenSense Driver (opensense)\n");
+                    "pnsense-driver/0.1.0, 7.3.8-300.fc45.x86_64, x86_64: installed\n");
+    write_mock_file(root, "/etc/tmpfiles.d/pnsense.conf", "# Managed by PNSense Driver (pnsense)\n");
+    write_mock_file(root, "/etc/udev/rules.d/99-pnsense.rules", "# Managed by PNSense Driver (pnsense)\n");
     DriverDiagnostics d;
     driver_diagnose(&d);
     g_assert_true(d.legacy_module_loaded);
@@ -414,7 +419,13 @@ static void test_driver_upgrade(void) {
     g_assert_nonnull(strstr(d.guidance, "Restart"));
     g_assert_true(sense_set_fans(70, 0, NULL));
 
-    g_assert_cmpint(g_rename(legacy, current), ==, 0);
+    g_autofree char *previous = g_build_filename(root, "sys/module/opensense", NULL);
+    g_assert_cmpint(g_rename(legacy, previous), ==, 0);
+    driver_diagnose(&d);
+    g_assert_true(d.legacy_module_loaded && d.sense_sysfs_present);
+    g_assert_nonnull(strstr(d.summary, "OpenSense active"));
+    g_assert_true(sense_set_fans(65, 0, NULL));
+    g_assert_cmpint(g_rename(previous, current), ==, 0);
     driver_diagnose(&d);
     g_assert_false(d.legacy_module_loaded);
     g_assert_cmpint(d.state, ==, DRIVER_STATE_OPERATIONAL);
@@ -487,6 +498,110 @@ static void test_missing_driver_kernel_mismatch_and_legacy_profile(void) {
     rm_rf(root);
 }
 
+static void test_gpu_board_and_profile(void) {
+    g_autofree char *root = g_dir_make_tmp("pnsense-gpu-XXXXXX", NULL);
+    g_assert_nonnull(root);
+    const char *profile = "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/"
+                          "platform-profile/platform-profile-0/profile";
+    write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/class", "0x030000\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/vendor", "0x10de\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/device", "0x25ac\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/subsystem_vendor", "0x1025\n");
+    g_assert_null(gpu_find_board(root));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/subsystem_device", "0x171e\n");
+    g_autofree char *board = gpu_find_board(root);
+    g_assert_nonnull(board);
+    g_assert_false(gpu_is_awake(board));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/power/runtime_status", "suspended\n");
+    g_assert_false(gpu_is_awake(board));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/power/runtime_status", "active\n");
+    g_assert_true(gpu_is_awake(board));
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "balanced-performance\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
+    g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_DEFAULT);
+    g_assert_cmpint(gpu_read_mode(root, -1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "performance\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "quiet\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_QUIET);
+    g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "low-power\n");
+    g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_ECO);
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-52\n");
+    g_assert_null(gpu_find_board(root));
+    write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/device", "0x25ad\n");
+    g_assert_null(gpu_find_board(root));
+    write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/device", "0x25ac\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:03:00.0/class", "0x030200\n");
+    write_mock_file(root, "/sys/bus/pci/devices/0000:03:00.0/vendor", "0x10de\n");
+    g_assert_null(gpu_find_board(root));
+    rm_rf(root);
+}
+
+typedef struct {
+    ClockRange range;
+    int writes;
+    gboolean deny, fail_readback;
+} FakeClock;
+
+static int read_offset(void *device, ClockRange *range) {
+    FakeClock *gpu = device;
+    *range = gpu->range;
+    return gpu->fail_readback && gpu->writes;
+}
+
+static int write_offset(void *device, int value) {
+    FakeClock *gpu = device;
+    if (gpu->deny)
+        return 1;
+    gpu->writes++;
+    gpu->range.current = value;
+    return 0;
+}
+
+static void test_gpu_transitions(void) {
+    FakeClock gpu = {.range = {0, -1000, 1000}};
+    ClockControl control = {&gpu, read_offset, write_offset};
+    ClockState state = {0};
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_true(state.owned);
+    g_assert_cmpint(gpu.range.current, ==, 100);
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_cmpint(gpu.writes, ==, 1);
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_cmpint(gpu.range.current, ==, 0);
+    g_assert_false(state.owned);
+    gpu.range.maximum = 90;
+    g_assert_false(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_cmpint(gpu.writes, ==, 2);
+    gpu.range.maximum = 1000;
+    gpu.deny = TRUE;
+    g_assert_false(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_false(state.owned);
+    gpu.deny = FALSE;
+    gpu.writes = 0;
+    gpu.fail_readback = TRUE;
+    g_assert_false(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_true(state.owned);
+    gpu.fail_readback = FALSE;
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_cmpint(gpu.range.current, ==, 0);
+    gpu.range.current = 100; /* Identical value, set by a different utility. */
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_cmpint(gpu.range.current, ==, 100);
+    gpu.range.current = 0;
+    g_assert_true(gpu_sync_clock(&state, &control, TRUE));
+    gpu.range.current = 65;
+    g_assert_true(gpu_sync_clock(&state, &control, FALSE));
+    g_assert_false(state.owned);
+    g_assert_cmpint(gpu.range.current, ==, 65);
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/sense/fans/parse_and_policy", test_fan_parse_and_policy);
@@ -497,5 +612,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/sense/integration/writes_and_permissions", test_writes_validation_and_permissions);
     g_test_add_func("/sense/driver/missing_mismatch_and_legacy", test_missing_driver_kernel_mismatch_and_legacy_profile);
     g_test_add_func("/sense/driver/upgrade", test_driver_upgrade);
+    g_test_add_func("/sense/gpu/model_and_mode", test_gpu_board_and_profile);
+    g_test_add_func("/sense/gpu/offsets", test_gpu_transitions);
     return g_test_run();
 }

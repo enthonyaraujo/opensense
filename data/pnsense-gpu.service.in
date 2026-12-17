@@ -1,0 +1,24 @@
+[Unit]
+Description=PNSense NVIDIA profile adjustments
+After=pnsense-driver.service
+ConditionVirtualization=!container
+ConditionPathExists=/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/nitro_sense
+
+[Service]
+Type=simple
+ExecStart=@LIBEXECDIR@/pnsense-gpu
+Restart=on-failure
+RestartSec=10
+RuntimeDirectory=pnsense-gpu
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN

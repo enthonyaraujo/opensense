@@ -19,10 +19,10 @@ jobs:
             build-essential clang libgtk-4-dev meson ninja-build \
             valgrind desktop-file-utils appstream shellcheck
 
-      - name: Shell script check (opensense-helper)
+      - name: Shell script check (pnsense-helper)
         run: |
-          bash -n scripts/opensense-helper
-          shellcheck scripts/opensense-helper
+          bash -n scripts/pnsense-helper
+          shellcheck scripts/pnsense-helper
 
       - name: Configure & build (GCC, -Werror)
         run: |
@@ -52,5 +52,5 @@ jobs:
 
       - name: Validate desktop and AppStream metadata
         run: |
-          desktop-file-validate data/io.github.enthonyaraujo.opensense.desktop
-          appstreamcli validate --no-net data/io.github.enthonyaraujo.opensense.metainfo.xml
+          desktop-file-validate data/io.github.enthonyaraujo.pnsense.desktop
+          appstreamcli validate --no-net data/io.github.enthonyaraujo.pnsense.metainfo.xml

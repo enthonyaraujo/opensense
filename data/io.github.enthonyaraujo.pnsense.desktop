@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=PNSense
+Comment=Predator/Nitro Sense for Linux
+Exec=pnsense
+Icon=io.github.enthonyaraujo.pnsense
+Terminal=false
+Type=Application
+Categories=System;Monitor;

@@ -2,7 +2,7 @@
 
 #include "palette.h"
 
-static const char OPENSENSE_PALETTE_CSS[] =
+static const char PNSENSE_PALETTE_CSS[] =
 "@define-color os_bg " OS_COLOR_STRING(OS_COLOR_BG) ";\n"
 "@define-color os_panel " OS_COLOR_STRING(OS_COLOR_PANEL) ";\n"
 "@define-color os_header " OS_COLOR_STRING(OS_COLOR_HEADER) ";\n"
@@ -27,7 +27,7 @@ static const char OPENSENSE_PALETTE_CSS[] =
 "@define-color os_warning_edge " OS_COLOR_STRING(OS_COLOR_WARNING_EDGE) ";\n"
 "@define-color os_warning_text " OS_COLOR_STRING(OS_COLOR_WARNING_TEXT) ";\n";
 
-static const char OPENSENSE_CSS_1[] =
+static const char PNSENSE_CSS_1[] =
 "window.sense {\n"
 "  background-color: @os_bg; color: @os_ink; font-size: 13px;\n"
 "  background-image: linear-gradient(160deg, @os_panel, @os_bg 51%);\n"
@@ -78,7 +78,7 @@ static const char OPENSENSE_CSS_1[] =
 ".pct-readout { color: @os_ink; font-size: 12px; }\n"
 ".plot { background: @os_recess; border-top: 1px solid @os_edge; border-radius: 0 0 2px 2px; }\n";
 
-static const char OPENSENSE_CSS_2[] =
+static const char PNSENSE_CSS_2[] =
 ".segments { background: @os_recess; border: 1px solid @os_edge; border-radius: 4px; padding: 3px; }\n"
 "button.os-btn, button.os-segment, button.os-profile {\n"
 "  color: @os_ink; background: linear-gradient(180deg, @os_header, @os_control);\n"

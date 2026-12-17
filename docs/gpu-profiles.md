@@ -1,0 +1,76 @@
+# NVIDIA adjustments by thermal profile
+
+The verified combination is **Acer Nitro ANV15-51**, NVIDIA PCI ID
+`10de:25ac`, subsystem `1025:171e` (RTX 3050 Laptop 6 GB). Other boards,
+including other GPUs sold under this laptop name, keep their normal thermal
+profiles. Missing identification, multiple NVIDIA display devices or a
+missing PNSense platform profile disable these adjustments.
+
+| Display name | Kernel profile | Additional behavior |
+| --- | --- | --- |
+| Performance | `balanced-performance` | Request +100 MHz graphics offset on AC |
+| Balanced | `balanced` | Release PNSense adjustments |
+| Quiet | `quiet` | Request WhisperMode on AC when supported |
+| Eco | `low-power` | Request WhisperMode when supported. On battery, reduce screen brightness and volume and turn off supported keyboard lighting |
+
+The thermal mode still works independently of these features. The desktop
+power plan, CPU limits, fan curves, GPU power limit and VRAM clocks are unchanged
+by the new services.
+
+## Graphics clock
+
+The packaged driver unit starts `pnsense-gpu.service`. This system service
+has no command socket and accepts no user-supplied clock values. It follows
+the **actual** PNSense Driver profile, including changes from hotkeys and
+other software. A dedicated service handles graphics writes because the
+[NVML clock offset API](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
+can require administrator privileges. The GTK process runs as the regular user.
+
+The service checks power and runtime state every two seconds, defers work
+while the GPU is suspended and releases NVML between operations. It selects
+the GPU by PCI bus ID, checks the graphics P0 range, and only starts from
+zero. A nonzero offset already set by another tool is left alone. After a
+write the service reads the offset back. On leaving Performance, unplugging
+or stopping the service it clears only its own unchanged +100 MHz offset.
+A suspended GPU is reconciled on wake. A private runtime file tracks
+ownership across automatic service restarts. The offset is a tuning request.
+Actual clock and FPS gains vary.
+
+Check the service journal with `journalctl -b -u pnsense-gpu.service`.
+Running the installed libexec tool `pnsense-gpu --check` reads the range
+and current offset without setting either. This explicit check may wake the
+GPU. To keep the firmware profiles without automatic graphics overclocking,
+use `sudo systemctl mask --now pnsense-gpu.service`. Unmask and start it
+to opt back in.
+
+## Session features
+
+The existing user service `pnsense-power.service` applies session features
+only when the active profile matches the saved PNSense plan for this power
+source. It never invokes Polkit for these features.
+
+- WhisperMode requires NVIDIA's optional native NVAPI JPAC controls, a
+  single GPU and a positive support notification. If any check fails,
+  PNSense leaves WhisperMode alone. It never substitutes a frame limiter
+  or forces fan speeds. Existing active WhisperMode is preserved. On a new
+  request, the target is Quiet with a 45 FPS minimum. A rejected follow-up
+  command triggers a disable request. The Linux 620.85.02 driver tested on
+  the ANV15-51 did not expose the JPAC interfaces. The control path has
+  been exercised with a test provider only.
+- On battery, Eco caps the Intel panel and default audio output at 40%
+  and requests zero brightness on `acer::kbd_backlight` if present. Brightness
+  uses logind session permissions. Audio requires `pactl` and equal channel
+  levels. The service skips unavailable devices, never raises a low level
+  on entry, and restores saved values only if they still match the cap.
+  It checks the default sink name before restoring audio. Values are kept
+  in memory for the lifetime of the power daemon.
+
+## Compatibility evidence
+
+The model and graphics offset come from the matching PCI entry in NitroSense
+5.2.84 for Windows x64 and its hardware service's mode-to-GPU table.
+Performance selects Extreme, while Turbo is a distinct firmware mode.
+The native WhisperMode control sequence uses the numeric value 45 even
+though a diagnostic string mentions 60. The Windows interface is not a
+guarantee of driver support on Linux. No Acer binaries or configuration
+files are needed to build or run PNSense.

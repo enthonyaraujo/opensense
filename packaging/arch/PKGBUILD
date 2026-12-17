@@ -1,12 +1,15 @@
 # Maintainer: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
-pkgname=opensense
-pkgver=0.2.0
-pkgrel=3
-pkgdesc="Native GTK4 hardware monitor and control frontend for Acer laptops (OpenSense Driver)"
+pkgname=pnsense
+pkgver=0.1.0
+pkgrel=1
+provides=('opensense')
+conflicts=('opensense')
+replaces=('opensense')
+pkgdesc="PNSense — Predator/Nitro Sense for Linux"
 arch=('x86_64')
-url="https://github.com/enthonyaraujo/opensense"
+url="https://github.com/enthonyaraujo/pnsense"
 license=('GPL-3.0-or-later' 'GPL-3.0-only')
-install=opensense.install
+install=pnsense.install
 depends=('gtk4' 'glib2' 'polkit' 'dkms' 'linux-headers' 'shadow')
 makedepends=('meson' 'ninja' 'gcc')
 optdepends=(
@@ -14,11 +17,11 @@ optdepends=(
 )
 # Use the same source archive as the RPM build.
 source=("${pkgname}-${pkgver}.tar.gz"
-        '80-opensense-driver.hook')
-sha256sums=('SKIP' 'c7f7774bb56c7e4dbc8af750f1645de4a1d0694e0b966987769f998a8f4120d2')
+        '80-pnsense-driver.hook')
+sha256sums=('SKIP' '16c7f191b2d93c0522fceaa84bbf3af4465e79d80df47f80a9c58defad158201')
 
 build() {
-  arch-meson "${pkgname}-${pkgver}" build --libexecdir=lib/opensense -Dpackage_driver=true
+  arch-meson "${pkgname}-${pkgver}" build --libexecdir=lib/pnsense -Dpackage_driver=true
   meson compile -C build
 }
 
@@ -28,5 +31,5 @@ check() {
 
 package() {
   meson install -C build --destdir "${pkgdir}"
-  install -Dm644 80-opensense-driver.hook "${pkgdir}/usr/share/libalpm/hooks/80-opensense-driver.hook"
+  install -Dm644 80-pnsense-driver.hook "${pkgdir}/usr/share/libalpm/hooks/80-pnsense-driver.hook"
 }

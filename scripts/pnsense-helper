@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# OpenSense privileged helper — strictly delimited Polkit backend
+# PNSense privileged helper — strictly delimited Polkit backend
 # NEVER accepts arbitrary commands or arbitrary filesystem paths.
 # Preserves upstream Linuwu-Sense license (GPL-3.0) and authorship.
 
 set -euo pipefail
 
 HELPER_DIR="$(dirname -- "${BASH_SOURCE[0]}")"
-PACKAGE_DRIVER_HELPER="$HELPER_DIR/opensense-driver-package"
-TMPFILES_FILE="/etc/tmpfiles.d/opensense.conf"
-UDEV_FILE="/etc/udev/rules.d/99-opensense.rules"
-GROUPNAME=opensense
-if [[ -d /sys/module/opensense ]]; then
+PACKAGE_DRIVER_HELPER="$HELPER_DIR/pnsense-driver-package"
+TMPFILES_FILE="/etc/tmpfiles.d/pnsense.conf"
+UDEV_FILE="/etc/udev/rules.d/99-pnsense.rules"
+GROUPNAME=pnsense
+if [[ -d /sys/module/pnsense ]]; then
+    MODNAME=pnsense
+elif [[ -d /sys/module/opensense ]]; then
     MODNAME=opensense
 else
     MODNAME=linuwu_sense
@@ -24,7 +26,7 @@ die() {
 
 require_root() {
     if [[ "$(id -u)" -ne 0 ]]; then
-        die "opensense-helper must be executed with root privileges via Polkit (pkexec)."
+        die "pnsense-helper must be executed with root privileges via Polkit (pkexec)."
     fi
 }
 
@@ -51,7 +53,7 @@ find_platform_profile_path() {
         if [[ -f "$d/name" && -f "$d/profile" ]]; then
             local name
             name="$(cat "$d/name" 2>/dev/null || true)"
-            if [[ "$name" == "acer-wmi" || "$name" == "opensense" || "$name" == "linuwu_sense" ]]; then
+            if [[ "$name" == "acer-wmi" || "$name" == "pnsense" || "$name" == "opensense" || "$name" == "linuwu_sense" ]]; then
                 echo "$d/profile"
                 return 0
             fi
@@ -88,28 +90,46 @@ configure_permissions() {
     if grep -qsFx '# Linuwu-Sense sysfs permissions (managed by OpenSense)' "$old_tmp"; then has_tmp=1; fi
 
     for file in "$TMPFILES_FILE" "$UDEV_FILE"; do
-        if [[ -L "$file" ]] || { [[ -e "$file" ]] && ! grep -qs '^# Managed by OpenSense Driver ' "$file"; }; then
+        if [[ -L "$file" ]] || { [[ -e "$file" ]] && ! grep -qs '^# Managed by PNSense Driver ' "$file"; }; then
             die "Preserving existing administrator file $file."
         fi
     done
-    if getent group linuwu_sense >/dev/null; then
-        if getent group linuwu_sense | grep -q '^[^:]*:[^:]*:0:'; then
+    # Native package managers can erase the old rules before post-install.
+    # Keep numeric membership and never merge two pre-existing groups.
+    local prev_tmp=/etc/tmpfiles.d/opensense.conf prev_rules=/etc/udev/rules.d/99-opensense.rules
+    if { grep -qs '^# Managed by OpenSense Driver (opensense)' "$prev_tmp" "$prev_rules" ||
+         grep -qsFx '# Managed by PNSense Driver (opensense)' "$TMPFILES_FILE" ||
+         [[ -d /sys/module/opensense/drivers/platform:acer-wmi/acer-wmi ||
+            -d /var/lib/dkms/opensense-driver ]]; } &&
+       getent group opensense >/dev/null &&
+       ! grep -qsFx '# Managed by PNSense Driver (pnsense)' "$TMPFILES_FILE" &&
+       ! grep -qsFx '# Managed by OpenSense Driver (linuwu_sense)' "$prev_tmp"; then
+        if grep -q '^[^:]*:[^:]*:0:' <<<"$(getent group opensense)"; then
             die "Refusing to migrate GID 0."
         fi
-        if ! getent group opensense >/dev/null &&
+        if getent group pnsense >/dev/null || ! groupmod -n pnsense opensense; then
+            GROUPNAME=opensense
+        fi
+    elif getent group linuwu_sense >/dev/null; then
+        if grep -q '^[^:]*:[^:]*:0:' <<<"$(getent group linuwu_sense)"; then
+            die "Refusing to migrate GID 0."
+        fi
+        if ! getent group pnsense >/dev/null &&
             [[ ! -d /var/lib/dkms/linuwu-sense && ! -d /var/lib/dkms/linuwu_sense ]] &&
             { (( has_rules || has_tmp )) ||
-                { grep -qsFx '# Managed by OpenSense Driver (linuwu_sense)' "$TMPFILES_FILE" &&
+                { grep -qsFx '# Managed by OpenSense Driver (linuwu_sense)' "$prev_tmp" &&
+                    ! legacy_module_present; } ||
+                { grep -qsFx '# Managed by PNSense Driver (linuwu_sense)' "$TMPFILES_FILE" &&
                     ! legacy_module_present; }; }; then
-            groupmod -n opensense linuwu_sense || GROUPNAME=linuwu_sense
-        elif ! grep -qsFx '# Managed by OpenSense Driver (opensense)' "$TMPFILES_FILE"; then
+            groupmod -n pnsense linuwu_sense || GROUPNAME=linuwu_sense
+        elif ! grep -qsFx '# Managed by PNSense Driver (pnsense)' "$TMPFILES_FILE"; then
             GROUPNAME=linuwu_sense
         fi
     fi
     if ! getent group "$GROUPNAME" >/dev/null; then
         groupadd --system "$GROUPNAME"
     fi
-    if getent group "$GROUPNAME" | grep -q '^[^:]*:[^:]*:0:'; then
+    if grep -q '^[^:]*:[^:]*:0:' <<<"$(getent group "$GROUPNAME")"; then
         die "Refusing to grant hardware access through GID 0."
     fi
     if [[ -n "$target_user" ]]; then
@@ -117,8 +137,8 @@ configure_permissions() {
     fi
     mkdir -p /etc/tmpfiles.d /etc/udev/rules.d
     {
-        echo "# Managed by OpenSense Driver ($GROUPNAME)"
-        for module in opensense linuwu_sense; do
+        echo "# Managed by PNSense Driver ($GROUPNAME)"
+        for module in pnsense opensense linuwu_sense; do
             base="/sys/module/$module/drivers/platform:acer-wmi/acer-wmi"
             for family in nitro_sense predator_sense; do
                 for attr in fan_speed battery_limiter battery_calibration usb_charging backlight_timeout boot_animation_sound lcd_override; do
@@ -131,23 +151,30 @@ configure_permissions() {
         done
     } > "$TMPFILES_FILE"
     {
-        echo "# Managed by OpenSense Driver ($GROUPNAME)"
-        printf 'ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="acer-wmi", RUN+="%s/opensense-helper permissions"\n' "$HELPER_DIR"
-        printf 'ACTION=="add|change", SUBSYSTEM=="platform-profile", ATTR{name}=="acer-wmi", RUN+="%s/opensense-helper permissions"\n' "$HELPER_DIR"
+        echo "# Managed by PNSense Driver ($GROUPNAME)"
+        printf 'ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="acer-wmi", RUN+="%s/pnsense-helper permissions"\n' "$HELPER_DIR"
+        printf 'ACTION=="add|change", SUBSYSTEM=="platform-profile", ATTR{name}=="acer-wmi", RUN+="%s/pnsense-helper permissions"\n' "$HELPER_DIR"
     } > "$UDEV_FILE"
     chmod 0644 "$TMPFILES_FILE" "$UDEV_FILE"
-    if (( has_rules )); then mv -b -- "$old_rules" "$old_rules.opensense-backup"; fi
-    if (( has_tmp )); then mv -b -- "$old_tmp" "$old_tmp.opensense-backup"; fi
+    for file in "$prev_tmp" "$prev_rules"; do
+        if [[ -f "$file" && ! -L "$file" ]] && grep -qs '^# Managed by OpenSense Driver ' "$file"; then
+            mv -b -- "$file" "$file.pnsense-backup"
+        fi
+    done
+    if (( has_rules )); then mv -b -- "$old_rules" "$old_rules.pnsense-backup"; fi
+    if (( has_tmp )); then mv -b -- "$old_tmp" "$old_tmp.pnsense-backup"; fi
     udevadm control --reload-rules 2>/dev/null || true
 }
 
 apply_permissions() {
     local pp
     [[ -d "$SYSFS_BASE" ]] || return 0
-    if grep -qsFx '# Managed by OpenSense Driver (linuwu_sense)' "$TMPFILES_FILE"; then
+    if grep -qsFx '# Managed by PNSense Driver (linuwu_sense)' "$TMPFILES_FILE"; then
         GROUPNAME=linuwu_sense
+    elif grep -qsFx '# Managed by PNSense Driver (opensense)' "$TMPFILES_FILE"; then
+        GROUPNAME=opensense
     fi
-    grep -qs '^# Managed by OpenSense Driver ' "$TMPFILES_FILE" || return 0
+    grep -qs '^# Managed by PNSense Driver ' "$TMPFILES_FILE" || return 0
     # Only update real control attributes. Some tmpfiles versions reject
     # intermediate symlinks in /sys/module/.../drivers/.
     local attr family
@@ -171,12 +198,12 @@ cmd_install_or_repair() {
     local target_user="$1"
     require_root
     validate_user "$target_user"
-    [[ -x "$PACKAGE_DRIVER_HELPER" ]] || die "Install the OpenSense Driver payload first."
+    [[ -x "$PACKAGE_DRIVER_HELPER" ]] || die "Install the PNSense Driver payload first."
     "$PACKAGE_DRIVER_HELPER" sync
     "$PACKAGE_DRIVER_HELPER" activate
-    [[ -d /sys/module/opensense || -d /sys/module/linuwu_sense ]] || die "OpenSense Driver is unavailable."
+    [[ -d /sys/module/pnsense || -d /sys/module/opensense || -d /sys/module/linuwu_sense ]] || die "PNSense Driver is unavailable."
     configure_permissions "$target_user"
-    "$HELPER_DIR/opensense-helper" permissions
+    "$HELPER_DIR/pnsense-helper" permissions
 }
 
 cmd_write() {
@@ -198,20 +225,20 @@ cmd_write() {
             (( (c == 0 || (c >= 50 && c <= 100)) && (g == 0 || (g >= 50 && g <= 100)) )) \
                 || die "Fan speed must be 0 (Auto) or 50-100%."
             sense_dir="$(detect_sense_subdir)"
-            [[ -n "$sense_dir" ]] || die "OpenSense Driver sysfs directory not found."
+            [[ -n "$sense_dir" ]] || die "PNSense Driver sysfs directory not found."
             target="$SYSFS_BASE/$sense_dir/fan_speed"
             ;;
         battery_limiter|battery_calibration|backlight_timeout|boot_animation_sound|lcd_override)
             [[ "$val" == "0" || "$val" == "1" ]] || die "Value must be 0 or 1."
             sense_dir="$(detect_sense_subdir)"
-            [[ -n "$sense_dir" ]] || die "OpenSense Driver sysfs directory not found."
+            [[ -n "$sense_dir" ]] || die "PNSense Driver sysfs directory not found."
             target="$SYSFS_BASE/$sense_dir/$key"
             ;;
         usb_charging)
             [[ "$val" == "0" || "$val" == "10" || "$val" == "20" || "$val" == "30" ]] \
                 || die "usb_charging must be 0, 10, 20, or 30."
             sense_dir="$(detect_sense_subdir)"
-            [[ -n "$sense_dir" ]] || die "OpenSense Driver sysfs directory not found."
+            [[ -n "$sense_dir" ]] || die "PNSense Driver sysfs directory not found."
             target="$SYSFS_BASE/$sense_dir/usb_charging"
             ;;
         four_zone_mode)
@@ -238,7 +265,7 @@ main() {
     case "$subcmd" in
         install|repair)
             # Keep the legacy argument count, but never build from caller-supplied paths.
-            [[ $# -eq 3 ]] || die "Usage: opensense-helper install|repair <user> <source_dir>"
+            [[ $# -eq 3 ]] || die "Usage: pnsense-helper install|repair <user> <source_dir>"
             cmd_install_or_repair "$2"
             ;;
         migrate|permissions)
@@ -247,18 +274,18 @@ main() {
             if [[ "$subcmd" == migrate ]]; then configure_permissions; else apply_permissions; fi
             ;;
         load)
-            [[ $# -eq 1 ]] || die "Usage: opensense-helper load"
+            [[ $# -eq 1 ]] || die "Usage: pnsense-helper load"
             require_root
             "$PACKAGE_DRIVER_HELPER" activate
             ;;
         uninstall)
-            [[ $# -eq 2 ]] || die "Usage: opensense-helper uninstall <user>"
+            [[ $# -eq 2 ]] || die "Usage: pnsense-helper uninstall <user>"
             require_root
             validate_user "$2"
             "$PACKAGE_DRIVER_HELPER" uninstall
             ;;
         write)
-            [[ $# -eq 3 ]] || die "Usage: opensense-helper write <key> <value>"
+            [[ $# -eq 3 ]] || die "Usage: pnsense-helper write <key> <value>"
             cmd_write "$2" "$3"
             ;;
         *)

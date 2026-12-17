@@ -67,7 +67,7 @@ typedef struct {
 
     /* Driver & capability flags */
     gboolean driver;          /* driver loaded & sense dir present */
-    gboolean module_loaded;   /* opensense or legacy linuwu_sense exists */
+    gboolean module_loaded;   /* pnsense, opensense or linuwu_sense exists */
     gboolean fan_available;   /* fan_speed sysfs exists */
     gboolean fan_writable;    /* fan_speed directly writable */
     gboolean profile_available;

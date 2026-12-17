@@ -10,9 +10,12 @@
 #include "backend.h"
 #include "chamfer.h"
 #include "driver.h"
+#include "eco.h"
 #include "fangauge.h"
+#include "gpu-profile.h"
 #include "settings.h"
 #include "style.h"
+#include "whisper.h"
 
 #define HISTORY 120
 #define WINDOW_WIDTH 1100
@@ -86,6 +89,7 @@ struct App {
     char saved_plan_bat[64];
     char last_choices_for_tab[256];
     int last_built_tab;
+    gboolean last_sense_labels;
     GtkWidget *power_summary;
 
     GtkWidget *monitor_panel_w;
@@ -335,16 +339,20 @@ static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height,
 
 /* --- Profile label formatting (never hardcoding assumed choices) --- */
 
-static void format_profile_label(const char *raw, char *out, size_t sz) {
+static void format_profile_label(const char *raw, gboolean sense_driver, char *out, size_t sz) {
     if (!raw || !*raw) {
         g_strlcpy(out, "Unknown", sz);
         return;
     }
-    if (!strcmp(raw, "low-power")) g_strlcpy(out, "Low power", sz);
+    /* Mirror the Acer thermal modes only for Nitro/Predator. Keep the kernel
+     * identifiers for saved plans, comparisons and hardware writes. */
+    if (!strcmp(raw, "low-power")) g_strlcpy(out, sense_driver ? "Eco" : "Low power", sz);
     else if (!strcmp(raw, "quiet")) g_strlcpy(out, "Quiet", sz);
     else if (!strcmp(raw, "balanced")) g_strlcpy(out, "Balanced", sz);
-    else if (!strcmp(raw, "balanced-performance")) g_strlcpy(out, "Balanced performance", sz);
-    else if (!strcmp(raw, "performance")) g_strlcpy(out, "Performance", sz);
+    else if (!strcmp(raw, "balanced-performance"))
+        g_strlcpy(out, sense_driver ? "Performance" : "Balanced performance", sz);
+    else if (!strcmp(raw, "performance"))
+        g_strlcpy(out, sense_driver ? "Turbo" : "Performance", sz);
     else {
         g_strlcpy(out, raw, sz);
         out[0] = (char)g_ascii_toupper(out[0]);
@@ -426,7 +434,7 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
                     driver_ensure_user_power_daemon_async();
                 }
                 char nice[64];
-                format_profile_label(job->profile, nice, sizeof(nice));
+                format_profile_label(job->profile, a->sample.driver, nice, sizeof(nice));
                 g_autofree char *t = g_strdup_printf("Profile: %s", nice);
                 show_toast(t, a);
             }
@@ -625,7 +633,7 @@ static void on_profile_btn_clicked(GtkButton *btn, gpointer data) {
                     driver_ensure_user_power_daemon_async();
                     sync_profile_buttons(a);
                     char nice[64];
-                    format_profile_label(chosen, nice, sizeof(nice));
+                    format_profile_label(chosen, a->sample.driver, nice, sizeof(nice));
                     g_autofree char *t = g_strdup_printf("%s plan saved: %s",
                                                          is_ac_tab ? "AC" : "Battery", nice);
                     show_toast(t, a);
@@ -650,9 +658,11 @@ static void sync_profile_buttons(App *a) {
     }
 
     int tab_ac_flag = (a->power_tab_selected == 0) ? 1 : 0;
-    if (strcmp(a->last_choices_for_tab, s->choices) != 0 || a->last_built_tab != a->power_tab_selected) {
+    if (strcmp(a->last_choices_for_tab, s->choices) != 0 ||
+        a->last_built_tab != a->power_tab_selected || a->last_sense_labels != s->driver) {
         g_strlcpy(a->last_choices_for_tab, s->choices, sizeof(a->last_choices_for_tab));
         a->last_built_tab = a->power_tab_selected;
+        a->last_sense_labels = s->driver;
 
         GtkWidget *child;
         while ((child = gtk_widget_get_first_child(a->profile_box)) != NULL)
@@ -669,7 +679,7 @@ static void sync_profile_buttons(App *a) {
             int idx = a->profile_count++;
             g_strlcpy(a->profile_names[idx], tokens[i], sizeof(a->profile_names[idx]));
             char nice[64];
-            format_profile_label(tokens[i], nice, sizeof(nice));
+            format_profile_label(tokens[i], s->driver, nice, sizeof(nice));
             GtkWidget *btn = profile_button(nice);
             g_signal_connect(btn, "clicked", G_CALLBACK(on_profile_btn_clicked), a);
             a->profile_btns[idx] = btn;
@@ -677,7 +687,7 @@ static void sync_profile_buttons(App *a) {
         }
 
         if (a->profile_count == 0) {
-            GtkWidget *empty = os_label("Unavailable until OpenSense Driver is loaded.", "subtle");
+            GtkWidget *empty = os_label("Unavailable until PNSense Driver is loaded.", "subtle");
             gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
             gtk_grid_attach(GTK_GRID(a->profile_box), empty, 0, 0, 2, 1);
         }
@@ -855,7 +865,7 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     }
 
     if (!s->driver) {
-        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load OpenSense Driver in Settings to enable fan control.");
+        gtk_label_set_text(GTK_LABEL(a->fan_hint), "Load PNSense Driver in Settings to enable fan control.");
     } else if (active_mode == SENSE_FAN_MODE_UNKNOWN && s->fan_available) {
         gtk_label_set_text(GTK_LABEL(a->fan_hint), "Fan settings unconfirmed. Select a mode to apply it.");
     } else if (active_mode == 0) {
@@ -895,27 +905,27 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
     }
 
     /* Optional automated screenshot hook */
-    const char *cap_main = g_getenv("OPENSENSE_CAPTURE_MAIN");
-    const char *cap_set = g_getenv("OPENSENSE_CAPTURE_SETTINGS");
+    const char *cap_main = g_getenv("PNSENSE_CAPTURE_MAIN");
+    const char *cap_set = g_getenv("PNSENSE_CAPTURE_SETTINGS");
     if ((cap_main || cap_set) && !a->captured && a->count >= 4 && a->diag_ready) {
         a->captured = TRUE;
         if (cap_set && *cap_set) {
-            const char *tab = g_getenv("OPENSENSE_CAPTURE_TAB");
+            const char *tab = g_getenv("PNSENSE_CAPTURE_TAB");
             settings_drawer_open_tab(a->drawer, &a->sample, tab);
             gtk_widget_set_visible(a->scrim, TRUE);
             g_timeout_add(450, capture_drawer_delayed_cb, a);
         } else if (cap_main && *cap_main) {
-            const char *ptab = g_getenv("OPENSENSE_CAPTURE_POWER_TAB");
+            const char *ptab = g_getenv("PNSENSE_CAPTURE_POWER_TAB");
             if (ptab && !strcmp(ptab, "battery")) {
                 a->power_tab_selected = 1;
                 sync_profile_buttons(a);
                 g_timeout_add(150, capture_drawer_delayed_cb, a);
-            } else if (g_getenv("OPENSENSE_CAPTURE_CUSTOM")) {
+            } else if (g_getenv("PNSENSE_CAPTURE_CUSTOM")) {
                 custom_clicked(NULL, a);
                 g_timeout_add(400, capture_drawer_delayed_cb, a);
             } else {
                 capture_paintable_to_png(a->window, a->capture_paintable, cap_main);
-                if (g_getenv("OPENSENSE_CAPTURE_QUIT"))
+                if (g_getenv("PNSENSE_CAPTURE_QUIT"))
                     gtk_window_close(GTK_WINDOW(a->window));
             }
         }
@@ -924,12 +934,12 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
 
 static gboolean capture_drawer_delayed_cb(gpointer data) {
     App *a = data;
-    const char *cap = g_getenv("OPENSENSE_CAPTURE_SETTINGS");
+    const char *cap = g_getenv("PNSENSE_CAPTURE_SETTINGS");
     if (!cap || !*cap)
-        cap = g_getenv("OPENSENSE_CAPTURE_MAIN");
+        cap = g_getenv("PNSENSE_CAPTURE_MAIN");
     if (cap && *cap && a->window && GTK_IS_WIDGET(a->window)) {
         capture_paintable_to_png(a->window, a->capture_paintable, cap);
-        if (g_getenv("OPENSENSE_CAPTURE_QUIT"))
+        if (g_getenv("PNSENSE_CAPTURE_QUIT"))
             gtk_window_close(GTK_WINDOW(a->window));
     }
     return G_SOURCE_REMOVE;
@@ -1433,7 +1443,7 @@ static void activate(GtkApplication *application, gpointer data) {
     }
 
     GtkCssProvider *cssp = gtk_css_provider_new();
-    g_autofree char *full_css = g_strconcat(OPENSENSE_PALETTE_CSS, OPENSENSE_CSS_1, OPENSENSE_CSS_2, NULL);
+    g_autofree char *full_css = g_strconcat(PNSENSE_PALETTE_CSS, PNSENSE_CSS_1, PNSENSE_CSS_2, NULL);
 #if GTK_CHECK_VERSION(4, 12, 0)
     gtk_css_provider_load_from_string(cssp, full_css);
 #else
@@ -1445,7 +1455,7 @@ static void activate(GtkApplication *application, gpointer data) {
     g_object_unref(cssp);
 
     a->window = gtk_application_window_new(application);
-    gtk_window_set_title(GTK_WINDOW(a->window), "OpenSense");
+    gtk_window_set_title(GTK_WINDOW(a->window), "PNSense");
     gtk_window_set_default_size(GTK_WINDOW(a->window), WINDOW_WIDTH, WINDOW_HEIGHT);
     gtk_window_set_resizable(GTK_WINDOW(a->window), FALSE);
     gtk_window_unmaximize(GTK_WINDOW(a->window));
@@ -1489,7 +1499,7 @@ static void activate(GtkApplication *application, gpointer data) {
     GtkWidget *identity = os_box(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(identity, "identity");
     GtkWidget *brand = os_label(NULL, "brand");
-    gtk_label_set_markup(GTK_LABEL(brand), "Open<span foreground=\"" OS_COLOR_STRING(OS_COLOR_RED) "\">Sense</span>");
+    gtk_label_set_markup(GTK_LABEL(brand), "PN<span foreground=\"" OS_COLOR_STRING(OS_COLOR_RED) "\">Sense</span>");
     os_add(identity, brand);
     a->header_subtitle = os_label("Detecting hardware…", "subtle");
     gtk_label_set_ellipsize(GTK_LABEL(a->header_subtitle), PANGO_ELLIPSIZE_END);
@@ -1591,7 +1601,7 @@ static void activate(GtkApplication *application, gpointer data) {
 
     setup_sleep_monitor(a);
     fit_window_layout(a, WINDOW_WIDTH);
-    if (g_getenv("OPENSENSE_CAPTURE_MAIN") || g_getenv("OPENSENSE_CAPTURE_SETTINGS"))
+    if (g_getenv("PNSENSE_CAPTURE_MAIN") || g_getenv("PNSENSE_CAPTURE_SETTINGS"))
         a->capture_paintable = gtk_widget_paintable_new(a->window);
 
     gtk_window_present(GTK_WINDOW(a->window));
@@ -1606,7 +1616,27 @@ typedef struct {
     GMainLoop *loop;
     int last_ac;
     guint debounce_id;
+    GDBusConnection *bus;
+    const char *board;
+    EcoSession eco;
 } PowerDaemon;
+
+static gboolean sync_session_profile(gpointer data) {
+    PowerDaemon *pd = data;
+    int ac = sense_read_ac_online();
+    GpuMode mode = gpu_read_mode("/", ac);
+    gboolean quiet = mode == GPU_QUIET || mode == GPU_ECO;
+    if (quiet) {
+        /* Only apply session changes for a plan selected in PNSense. */
+        char mains[64], battery[64];
+        sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
+        quiet = (ac == 0 || ac == 1) &&
+                !strcmp(ac ? mains : battery, mode == GPU_ECO ? "low-power" : "quiet");
+    }
+    whisper_sync(quiet, gpu_is_awake(pd->board));
+    eco_sync(&pd->eco, pd->bus, quiet && ac == 0 && mode == GPU_ECO);
+    return G_SOURCE_CONTINUE;
+}
 
 static void daemon_apply_for_current_power(PowerDaemon *pd, gboolean force_check) {
     int ac = sense_read_ac_online();
@@ -1679,16 +1709,25 @@ static int run_power_daemon(void) {
     GError *err = NULL;
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, &err);
     if (!bus) {
-        g_printerr("opensense --power-daemon: cannot connect to system D-Bus: %s\n",
+        g_printerr("pnsense --power-daemon: cannot connect to system D-Bus: %s\n",
                    err ? err->message : "unknown error");
         g_clear_error(&err);
         return 1;
     }
 
-    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .last_ac = -1, .debounce_id = 0};
+    g_autofree char *board = gpu_find_board("/");
+    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .last_ac = -1,
+                      .bus = bus, .board = board};
 
     /* Initial sync at login/service start only if user previously saved a plan */
     daemon_apply_for_current_power(&pd, TRUE);
+    guint session_timer = 0;
+    if (board) {
+        if (!whisper_available())
+            g_message("WhisperMode unavailable: NVIDIA JPAC controls are missing.");
+        sync_session_profile(&pd);
+        session_timer = g_timeout_add_seconds(2, sync_session_profile, &pd);
+    }
 
     guint sub_upower = g_dbus_connection_signal_subscribe(
         bus, "org.freedesktop.UPower", "org.freedesktop.DBus.Properties",
@@ -1705,6 +1744,11 @@ static int run_power_daemon(void) {
 
     g_main_loop_run(pd.loop);
 
+    if (session_timer) {
+        g_source_remove(session_timer);
+        whisper_sync(FALSE, TRUE);
+        eco_sync(&pd.eco, bus, FALSE);
+    }
     g_source_remove(sig_term);
     g_source_remove(sig_int);
     if (pd.debounce_id)
@@ -1718,7 +1762,7 @@ static int run_power_daemon(void) {
 
 int main(int argc, char **argv) {
     if (geteuid() == 0) {
-        g_printerr("Run OpenSense as a regular user, not root.\n");
+        g_printerr("Run PNSense as a regular user, not root.\n");
         return 1;
     }
 
@@ -1751,7 +1795,11 @@ int main(int argc, char **argv) {
     g_autofree char *helper = driver_find_helper_path();
     sense_set_polkit_helper(helper, helper != NULL);
 
-    GtkApplication *app = gtk_application_new("io.github.enthonyaraujo.opensense",
+    /* Upgrades can happen while a desktop session is already running. */
+    char *migration[] = {PNSENSE_LIBEXECDIR "/pnsense-nitro-shortcut", "--migrate", NULL};
+    if (g_file_test(migration[0], G_FILE_TEST_IS_EXECUTABLE))
+        g_spawn_async(NULL, migration, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL);
+    GtkApplication *app = gtk_application_new("io.github.enthonyaraujo.pnsense",
                                               G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), &a);
     int result_code = g_application_run(G_APPLICATION(app), argc, argv);

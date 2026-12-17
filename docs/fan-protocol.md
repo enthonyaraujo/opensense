@@ -1,6 +1,6 @@
 # Fan controls and telemetry
 
-The [OpenSense Driver source](../drivers/opensense/src/opensense.c) includes
+The [PNSense Driver source](../drivers/pnsense/src/pnsense.c) includes
 the fan control and telemetry changes by Enthony Araujo. Its upstream
 copyright and license notices remain in the packaged source.
 
@@ -33,7 +33,7 @@ its two original controls. A missing channel adds no extra firmware polling.
 
 Static inspection on 2026-12-17 used the supplied Windows x64 packages.
 These are build-specific observations. No Acer binaries, assets or decompiled
-code are required to build or test OpenSense.
+code are required to build or test PNSense.
 
 | Package | Observation | Reference |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ The Linux mapping derives from the V4 sensor IDs and the existing driver's
 support mask. SYS1 is omitted to avoid duplicating CPU RPM. Manual control
 of extra fans, fan curves and GPU overclocking remain unverified and disabled.
 A hardware check still needs a compatible machine with each optional channel
-and the OpenSense Driver module loaded.
+and the PNSense Driver module loaded.
 
 ## Reproduce without installing
 
@@ -58,7 +58,7 @@ meson setup build-driver -Dpackage_driver=true -Dwerror=true --prefix=/usr
 meson compile -C build-driver
 meson test -C build-driver --print-errorlogs
 meson install -C build-driver --destdir "$PWD/build-driver/stage"
-make -C build-driver/stage/usr/src/opensense-driver-*
+make -C build-driver/stage/usr/src/pnsense-driver-*
 ```
 
 The driver tests compile selected functions from the driver source with a
