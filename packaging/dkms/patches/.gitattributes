@@ -1,0 +1,2 @@
+# Context and removed lines must retain Linuwu-Sense's original whitespace.
+*.patch whitespace=-blank-at-eol

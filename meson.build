@@ -125,8 +125,11 @@ if get_option('package_driver')
     install_dir: dkms_source_dir,
   )
   # Explicit ordering and dependencies keep this reproducible across packages.
-  linuwu_patches = files()
-  custom_target(
+  linuwu_patches = files(
+    'packaging/dkms/patches/0001-fan-ack.patch',
+    'packaging/dkms/patches/0002-fan-telemetry.patch',
+  )
+  patched_driver = custom_target(
     'linuwu-sense-patched-source',
     input: files('drivers/Linuwu-Sense/src/linuwu_sense.c') + linuwu_patches,
     output: 'linuwu_sense.c',
@@ -137,6 +140,19 @@ if get_option('package_driver')
     install: true,
     install_dir: dkms_source_dir / 'src',
   )
+  fan_test_source = custom_target(
+    'driver-fan-test-source',
+    input: [files('tests/driver-fans.sed'), patched_driver],
+    output: 'driver-fans.inc',
+    command: [find_program('sed'), '-n', '-f', '@INPUT0@', '@INPUT1@'],
+    capture: true,
+  )
+  fan_test = executable(
+    'test-driver-fans', ['tests/driver-fans.c', fan_test_source],
+    dependencies: glib,
+    c_args: ['-Wno-unused-parameter'],
+  )
+  test('driver-fans', fan_test)
   configure_file(
     input: 'scripts/opensense-driver-package.in',
     output: 'opensense-driver-package',
