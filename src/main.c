@@ -86,6 +86,7 @@ struct App {
     char saved_plan_bat[64];
     char last_choices_for_tab[256];
     int last_built_tab;
+    gboolean last_sense_labels;
     GtkWidget *power_summary;
 
     GtkWidget *monitor_panel_w;
@@ -335,16 +336,20 @@ static void chart_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height,
 
 /* --- Profile label formatting (never hardcoding assumed choices) --- */
 
-static void format_profile_label(const char *raw, char *out, size_t sz) {
+static void format_profile_label(const char *raw, gboolean sense_driver, char *out, size_t sz) {
     if (!raw || !*raw) {
         g_strlcpy(out, "Unknown", sz);
         return;
     }
-    if (!strcmp(raw, "low-power")) g_strlcpy(out, "Low power", sz);
+    /* Mirror the Acer thermal modes only for Nitro/Predator. Keep the kernel
+     * identifiers for saved plans, comparisons and hardware writes. */
+    if (!strcmp(raw, "low-power")) g_strlcpy(out, sense_driver ? "Eco" : "Low power", sz);
     else if (!strcmp(raw, "quiet")) g_strlcpy(out, "Quiet", sz);
     else if (!strcmp(raw, "balanced")) g_strlcpy(out, "Balanced", sz);
-    else if (!strcmp(raw, "balanced-performance")) g_strlcpy(out, "Balanced performance", sz);
-    else if (!strcmp(raw, "performance")) g_strlcpy(out, "Performance", sz);
+    else if (!strcmp(raw, "balanced-performance"))
+        g_strlcpy(out, sense_driver ? "Performance" : "Balanced performance", sz);
+    else if (!strcmp(raw, "performance"))
+        g_strlcpy(out, sense_driver ? "Turbo" : "Performance", sz);
     else {
         g_strlcpy(out, raw, sz);
         out[0] = (char)g_ascii_toupper(out[0]);
@@ -426,7 +431,7 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
                     driver_ensure_user_power_daemon_async();
                 }
                 char nice[64];
-                format_profile_label(job->profile, nice, sizeof(nice));
+                format_profile_label(job->profile, a->sample.driver, nice, sizeof(nice));
                 g_autofree char *t = g_strdup_printf("Profile: %s", nice);
                 show_toast(t, a);
             }
@@ -625,7 +630,7 @@ static void on_profile_btn_clicked(GtkButton *btn, gpointer data) {
                     driver_ensure_user_power_daemon_async();
                     sync_profile_buttons(a);
                     char nice[64];
-                    format_profile_label(chosen, nice, sizeof(nice));
+                    format_profile_label(chosen, a->sample.driver, nice, sizeof(nice));
                     g_autofree char *t = g_strdup_printf("%s plan saved: %s",
                                                          is_ac_tab ? "AC" : "Battery", nice);
                     show_toast(t, a);
@@ -650,9 +655,11 @@ static void sync_profile_buttons(App *a) {
     }
 
     int tab_ac_flag = (a->power_tab_selected == 0) ? 1 : 0;
-    if (strcmp(a->last_choices_for_tab, s->choices) != 0 || a->last_built_tab != a->power_tab_selected) {
+    if (strcmp(a->last_choices_for_tab, s->choices) != 0 ||
+        a->last_built_tab != a->power_tab_selected || a->last_sense_labels != s->driver) {
         g_strlcpy(a->last_choices_for_tab, s->choices, sizeof(a->last_choices_for_tab));
         a->last_built_tab = a->power_tab_selected;
+        a->last_sense_labels = s->driver;
 
         GtkWidget *child;
         while ((child = gtk_widget_get_first_child(a->profile_box)) != NULL)
@@ -669,7 +676,7 @@ static void sync_profile_buttons(App *a) {
             int idx = a->profile_count++;
             g_strlcpy(a->profile_names[idx], tokens[i], sizeof(a->profile_names[idx]));
             char nice[64];
-            format_profile_label(tokens[i], nice, sizeof(nice));
+            format_profile_label(tokens[i], s->driver, nice, sizeof(nice));
             GtkWidget *btn = profile_button(nice);
             g_signal_connect(btn, "clicked", G_CALLBACK(on_profile_btn_clicked), a);
             a->profile_btns[idx] = btn;
