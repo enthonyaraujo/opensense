@@ -1,5 +1,7 @@
 # NVIDIA adjustments by thermal profile
 
+**English** · [Português (Brasil)](gpu-profiles.pt-BR.md)
+
 The verified combination is **Acer Nitro ANV15-51**, NVIDIA PCI ID
 `10de:25ac`, subsystem `1025:171e` (RTX 3050 Laptop 6 GB). Other boards,
 including other GPUs sold under this laptop name, keep their normal thermal

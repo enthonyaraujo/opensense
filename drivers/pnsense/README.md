@@ -1,5 +1,7 @@
 # PNSense Driver
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 The kernel module source is in `src/pnsense.c`. The original base is
 [Linuwu-Sense at commit 4483b6c](https://github.com/0x7375646F/Linuwu-Sense/tree/4483b6c38b9bb963ac9ada9ca476578e0c63cc08).
 The original authors and licensing notices are retained in the source, and
