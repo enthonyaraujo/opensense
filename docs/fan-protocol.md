@@ -1,5 +1,7 @@
 # Fan controls and telemetry
 
+**English** · [Português (Brasil)](fan-protocol.pt-BR.md)
+
 The [PNSense Driver source](../drivers/pnsense/src/pnsense.c) includes
 the fan control and telemetry changes by Enthony Araujo. Its upstream
 copyright and license notices remain in the packaged source.

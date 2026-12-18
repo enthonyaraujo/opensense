@@ -1,8 +1,10 @@
 # PNSense — Predator/Nitro Sense for Linux
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 Native GTK4 hardware control and monitoring for Acer Nitro and Predator laptops on Linux, powered by **PNSense Driver**, based on [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense).
 
-[Installation](#installation) · [Fan control](#fan-control) · [Power plans](#power-plans) · [Keyboard RGB](#keyboard-rgb) · [Driver diagnostics](#driver-diagnostics)
+[Installation](#installation) · [Fan control](#fan-control) · [Power plans](#power-plans) · [Keyboard RGB](#keyboard-rgb) · [Driver diagnostics](#driver-diagnostics) · [Contributing](#contributing)
 
 ## Dashboard and monitoring
 
@@ -94,7 +96,8 @@ To build the Arch package from the current commit, run these commands from the r
 ```bash
 out=$(mktemp -d)
 cp packaging/arch/* "$out/"
-git archive --prefix=pnsense-0.2.0/ -o "$out/pnsense-0.2.0.tar.gz" HEAD
+version=$(git show HEAD:packaging/arch/PKGBUILD | sed -n 's/^pkgver=//p')
+git archive --prefix="pnsense-$version/" -o "$out/pnsense-$version.tar.gz" HEAD
 (cd "$out" && makepkg)
 ```
 
@@ -105,6 +108,31 @@ The DKMS version is tracked separately from the application version and changes 
 The complete [PNSense Driver source](drivers/pnsense/) is included in this repository. Meson ships that source directly in the DKMS payload. The original credits and licensing notices remain in the C source. Run `modinfo pnsense` to see module credits.
 
 The packaged driver checks firmware acknowledgements for fan changes. On supported models, **Settings → Driver** also reports SYS2 and GPU2 fan speeds. See [fan controls and telemetry](docs/fan-protocol.md) for the protocol comparison, limitations and build tests.
+
+## Contributing
+
+### Test on a Nitro or Predator
+
+You can help without writing code. Even two laptops sold under the same name can have different GPUs, keyboards or firmware. [Open a GitHub issue](https://github.com/enthonyaraujo/pnsense/issues/new) in English or Portuguese with a success report, a missing feature or a reproducible problem.
+
+Start with **Settings → Driver** and check the readings at idle. Try one supported feature at a time, such as switching power plans on AC and battery or changing a keyboard zone. Restore your previous settings afterward. Copy this template and fill in only what you tested.
+
+```text
+Exact model (e.g. ANV15-51), CPU, GPU and BIOS version:
+Distribution, kernel (uname -r) and desktop:
+PNSense version, package format and active driver:
+Power source and feature tested:
+Steps and expected behavior:
+Observed result (works / failed / option missing / not tested):
+```
+
+For fans, distinguish **0 RPM** from a dash (unavailable). For RGB, say whether the physical keys matched the preview. Remove serial numbers, usernames and other personal details from screenshots and logs before sharing.
+
+### Contribute code
+
+Start from the latest `develop` on a topic branch. Follow [Build from Source](#build-from-source) through the compile step, then run `meson test -C build --print-errorlogs`. Installation is optional for these tests. For driver changes, see the [driver build and tests](docs/fan-protocol.md#reproduce-without-installing).
+
+Open a pull request against `develop` with the change, its purpose and test results. Distinguish simulated tests from checks on a physical laptop. Include screenshots for visible changes.
 
 ## License
 
